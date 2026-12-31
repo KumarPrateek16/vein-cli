@@ -138,6 +138,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     }
     if open_dir is .Some(dir) {
         open_folder_browser(mut state, dir)
+    } else if !has_file {
+        state.mode = InputMode.Welcome
+        state.status = "Welcome — press n for new, o to open folder, or Esc to draw"
     }
     let code = provide { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
         run_tui(mut state)
