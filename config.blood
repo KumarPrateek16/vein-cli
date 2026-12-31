@@ -1,0 +1,290 @@
+/// Persistent user configuration: settings, custom profiles, and remappable keybinds.
+namespace vein
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct KeybindsConfig {
+    pub select_tool: str = "1",
+    pub box_tool: str = "2",
+    pub diamond_tool: str = "3",
+    pub text_tool: str = "4",
+    pub line_tool: str = "5",
+    pub arrow_tool: str = "6",
+    pub pencil_tool: str = "7",
+    pub edit_label: str = "i",
+    pub delete_shape: str = "d",
+    pub undo: str = "u",
+    pub redo: str = "r",
+    pub cycle_color: str = "c",
+    pub cycle_style: str = "t",
+    pub toggle_grid: str = "g",
+    pub toggle_ortho: str = "o",
+    pub cycle_profile: str = "p",
+    pub copy_unicode: str = "y",
+    pub copy_ascii: str = "Y",
+    pub export_svg: str = "S",
+    pub export_unicode: str = "e",
+    pub export_ascii: str = "E",
+    pub help: str = "?",
+    pub quit: str = "q",
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct CustomProfile {
+    pub name: str = "Custom",
+    pub charset: str = "rounded",
+    pub orthogonal: bool = true,
+    pub grid_on: bool = true,
+    pub color: u8 = 0u8,
+    pub default_tool: str = "box",
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct UserSettings {
+    pub default_profile: str = "architecture",
+    pub confirm_quit: bool = true,
+    pub show_welcome: bool = true,
+    pub grid_on_default: bool = true,
+}
+
+@derive(std.Json)
+pub struct VeinConfig {
+    pub version: u64 = 1u64,
+    pub settings: UserSettings = UserSettings {},
+    pub keybinds: KeybindsConfig = KeybindsConfig {},
+    pub custom_profiles: Vec<CustomProfile> = [],
+}
+
+pub fn VeinConfig.defaults() -> VeinConfig {
+    VeinConfig {}
+}
+
+pub fn resolve_config_path() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(xdg) && !xdg.is_empty() {
+        return std.path.join(xdg, "vein/config.json")
+    }
+    if std.sys.Env.var("HOME") is .Some(home) && !home.is_empty() {
+        return std.path.join(home, ".config/vein/config.json")
+    }
+    "vein.config.json"
+}
+
+pub fn tool_slug(t: Tool) -> str {
+    match t {
+        Tool.Select => "select",
+        Tool.Box => "box",
+        Tool.Diamond => "diamond",
+        Tool.Text => "text",
+        Tool.Line => "line",
+        Tool.Arrow => "arrow",
+        Tool.Pencil => "pencil",
+    }
+}
+
+pub fn parse_tool_slug(s: str) -> Tool {
+    match s {
+        "select" => Tool.Select,
+        "diamond" => Tool.Diamond,
+        "text" => Tool.Text,
+        "line" => Tool.Line,
+        "arrow" => Tool.Arrow,
+        "pencil" => Tool.Pencil,
+        _ => Tool.Box,
+    }
+}
+
+pub fn apply_custom_profile(mut doc: Document, cp: CustomProfile) -> Tool {
+    doc.charset = if cp.charset == "ascii" {
+        Charset.Ascii
+    } else if cp.charset == "unicode" {
+        Charset.Unicode
+    } else {
+        Charset.Rounded
+    }
+    doc.orthogonal = cp.orthogonal
+    doc.grid_on = cp.grid_on
+    doc.color = cp.color % COLOR_COUNT
+    parse_tool_slug(cp.default_tool)
+}
+
+pub fn key_matches(code: u32, binding: str) -> bool {
+    if binding.is_empty() { return false }
+    let d = std.text.decode_char(binding, 0u64)
+    d.len > 0u64 && d.c == code
+}
+
+pub fn binding_label(code: u32) -> str {
+    if code >= 33u32 && code <= 126u32 {
+        let b = std.bytes.Bytes.with_capacity(4u64)
+        let _ = b.push_scalar(code)
+        std.bytes.Bytes.into_str_lossy(move b)
+    } else {
+        ""
+    }
+}
+
+pub fn load_config_json(text: str) -> VeinConfig fails { std.json.Bad } {
+    std.json.decode<VeinConfig>(text)?
+}
+
+pub fn save_config_json(cfg: VeinConfig) -> str {
+    let raw = std.json.encode<VeinConfig>(cfg)
+    (try std.json.format_pretty(raw)).ok() ?? raw
+}
+
+pub fn load_config(path: str) -> VeinConfig needs { std.sys.Fs } {
+    try {
+        let raw = std.sys.Fs.read_text(path)?
+        load_config_json(raw)?
+    } catch {
+        std.sys.IoError { .. } => VeinConfig.defaults(),
+        std.Malformed { .. } => VeinConfig.defaults(),
+        std.json.Bad { .. } => VeinConfig.defaults(),
+    }
+}
+
+pub fn save_config(path: str, cfg: VeinConfig) needs { std.sys.Fs } fails { std.sys.IoError } {
+    match try std.path.parent(path) {
+        .Ok(dir) => {
+            if !dir.is_empty() && dir != "." {
+                let _ = try std.sys.Fs.make_dir_all(dir)
+            }
+        },
+        .Err(_) => {},
+    }
+    let json = save_config_json(cfg)
+    write_file_atomic(path, json)?
+}
+
+pub fn keybind_count() -> u64 { 23u64 }
+
+pub fn keybind_name(idx: u64) -> str {
+    match idx {
+        0u64 => "Select tool",
+        1u64 => "Box tool",
+        2u64 => "Diamond tool",
+        3u64 => "Text tool",
+        4u64 => "Line tool",
+        5u64 => "Arrow tool",
+        6u64 => "Pencil tool",
+        7u64 => "Edit label",
+        8u64 => "Delete shape",
+        9u64 => "Undo",
+        10u64 => "Redo",
+        11u64 => "Cycle color",
+        12u64 => "Cycle style",
+        13u64 => "Toggle grid",
+        14u64 => "Toggle ortho",
+        15u64 => "Cycle profile",
+        16u64 => "Copy Unicode",
+        17u64 => "Copy ASCII",
+        18u64 => "Export SVG",
+        19u64 => "Export Unicode",
+        20u64 => "Export ASCII",
+        21u64 => "Help",
+        _ => "Quit",
+    }
+}
+
+pub fn get_keybind(k: KeybindsConfig, idx: u64) -> str {
+    match idx {
+        0u64 => k.select_tool.clone(),
+        1u64 => k.box_tool.clone(),
+        2u64 => k.diamond_tool.clone(),
+        3u64 => k.text_tool.clone(),
+        4u64 => k.line_tool.clone(),
+        5u64 => k.arrow_tool.clone(),
+        6u64 => k.pencil_tool.clone(),
+        7u64 => k.edit_label.clone(),
+        8u64 => k.delete_shape.clone(),
+        9u64 => k.undo.clone(),
+        10u64 => k.redo.clone(),
+        11u64 => k.cycle_color.clone(),
+        12u64 => k.cycle_style.clone(),
+        13u64 => k.toggle_grid.clone(),
+        14u64 => k.toggle_ortho.clone(),
+        15u64 => k.cycle_profile.clone(),
+        16u64 => k.copy_unicode.clone(),
+        17u64 => k.copy_ascii.clone(),
+        18u64 => k.export_svg.clone(),
+        19u64 => k.export_unicode.clone(),
+        20u64 => k.export_ascii.clone(),
+        21u64 => k.help.clone(),
+        _ => k.quit.clone(),
+    }
+}
+
+pub fn set_keybind(mut k: KeybindsConfig, idx: u64, key: str) {
+    match idx {
+        0u64 => k.select_tool = key.clone(),
+        1u64 => k.box_tool = key.clone(),
+        2u64 => k.diamond_tool = key.clone(),
+        3u64 => k.text_tool = key.clone(),
+        4u64 => k.line_tool = key.clone(),
+        5u64 => k.arrow_tool = key.clone(),
+        6u64 => k.pencil_tool = key.clone(),
+        7u64 => k.edit_label = key.clone(),
+        8u64 => k.delete_shape = key.clone(),
+        9u64 => k.undo = key.clone(),
+        10u64 => k.redo = key.clone(),
+        11u64 => k.cycle_color = key.clone(),
+        12u64 => k.cycle_style = key.clone(),
+        13u64 => k.toggle_grid = key.clone(),
+        14u64 => k.toggle_ortho = key.clone(),
+        15u64 => k.cycle_profile = key.clone(),
+        16u64 => k.copy_unicode = key.clone(),
+        17u64 => k.copy_ascii = key.clone(),
+        18u64 => k.export_svg = key.clone(),
+        19u64 => k.export_unicode = key.clone(),
+        20u64 => k.export_ascii = key.clone(),
+        21u64 => k.help = key.clone(),
+        _ => k.quit = key.clone(),
+    }
+}
+
+pub fn keybind_conflict(k: KeybindsConfig, idx: u64, key: str) -> Option<str> {
+    for i in 0u64..keybind_count() {
+        if i != idx && get_keybind(k, i) == key {
+            return .Some(keybind_name(i))
+        }
+    }
+    .None
+}
+
+test "config defaults save reload and custom profile" {
+    provide { std.sys.MemFs } {
+        let cfg = VeinConfig.defaults()
+        assert cfg.settings.confirm_quit && cfg.settings.show_welcome
+        assert cfg.keybinds.quit == "q" && cfg.keybinds.box_tool == "2"
+        cfg.settings.confirm_quit = false
+        set_keybind(mut cfg.keybinds, 22u64, "Q")
+        cfg.custom_profiles.push(CustomProfile {
+            name: "Wireframe",
+            charset: "ascii",
+            orthogonal: true,
+            grid_on: false,
+            color: 4u8,
+            default_tool: "rect",
+        })
+        save_config("cfg/vein/config.json", cfg)?
+        let loaded = load_config("cfg/vein/config.json")
+        assert !loaded.settings.confirm_quit
+        assert loaded.keybinds.quit == "Q"
+        assert loaded.custom_profiles.len() == 1u64
+        assert loaded.custom_profiles[0].name == "Wireframe"
+        assert keybind_conflict(loaded.keybinds, 0u64, "Q") == .Some("Quit")
+        let doc = Document.new()
+        let tool = apply_custom_profile(mut doc, loaded.custom_profiles[0])
+        assert doc.charset == Charset.Ascii && !doc.grid_on && doc.color == 4u8
+        assert tool == Tool.Box
+    }
+}
+
+test "load_config gracefully returns defaults on missing or invalid json" {
+    provide { std.sys.MemFs } {
+        let missing = load_config("nope/config.json")
+        assert missing.keybinds.quit == "q" && missing.settings.confirm_quit
+        std.sys.Fs.write_atomic("bad.json", std.bytes.of_str("{broken"))?
+        let bad = load_config("bad.json")
+        assert bad.keybinds.box_tool == "2"
+    }
+}
