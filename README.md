@@ -67,14 +67,15 @@ Headless export (great for docs/CI):
 | `Ctrl+N` / `+ New` | Create a new diagram file |
 | `Ctrl+O` / `▤ Open` | Open folder browser (`Enter` open, `Backspace` up, `n` new file) |
 | `Ctrl+S` / `↓ Save` | Save diagram atomically (`Shift+Ctrl+S` for Save As) |
-| Mouse drag | Draw shape/stroke, move selected shape, or resize `◆` corner |
+| `Mouse drag` | Draw shape/stroke, marquee-select area (`Select` tool), move selection, or resize `◆` corner |
 | Wheel / Right-drag | Pan canvas |
 | `h j k l` / Arrows | Move cursor (`Shift+Arrows` or `H J K L` nudges selected shape) |
 | `Space` / `Enter` | Select under cursor, or start/finish drawing shape |
 | `i` | Edit label of selected box, diamond, or text |
 | `d` / `Del` / `Backspace` | Delete selected shape |
 | `Ctrl+D` | Duplicate selected shape |
-| `[` / `]` | Send backward / bring forward |
+| `[` / `]` | Step backward / step forward |
+| `{` / `}` | Send to back / bring to front (or `↓Back` / `↑Front` toolbar buttons) |
 | `c` / `t` | Cycle color / style (`unicode` → `rounded` → `ascii`) |
 | `g` / `o` | Toggle dot grid / orthogonal arrows |
 | `u` / `Ctrl+Z` | Undo |
