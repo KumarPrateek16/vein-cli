@@ -1058,7 +1058,11 @@ priv fn handle_mouse(mut state: AppState, kind: u8, button: u8, col: u32, row: u
                     state.drag = DragKind.ResizeShape { handle, recorded: true }
                 },
                 DragKind.DrawStroke => {
-                    state.active_stroke.push(mouse_to_dot(state, col, row, sub_x, sub_y))
+                    let pt = mouse_to_dot(state, col, row, sub_x, sub_y)
+                    let n = state.active_stroke.len()
+                    if n == 0u64 || state.active_stroke[n - 1u64] != pt {
+                        state.active_stroke.push(pt)
+                    }
                 },
                 DragKind.Erase { recorded } => {
                     if state.doc.erase_at(dx, dy, !recorded) {
