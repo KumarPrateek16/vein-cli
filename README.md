@@ -1,6 +1,13 @@
-# vein
+<p align="center">
+  <img src="assets/icon.webp" alt="vein icon" width="88" />
+</p>
 
-An Excalidraw-inspired ASCII/Unicode diagramming TUI written in [Blood](https://github.com/anomalyco/blood).
+<h1 align="center">vein</h1>
+
+<p align="center">
+  <strong>This is a TUI editor for those who love CLI and TUI way more than normal peeps — not an IDE.</strong><br/>
+  An Excalidraw-inspired ASCII/Unicode diagramming TUI written in <a href="https://github.com/anomalyco/blood">Blood</a>.
+</p>
 
 Sketch architecture diagrams, flowcharts, and freehand Braille notes straight in your terminal — then copy them as crisp Unicode/ASCII art into READMEs, PRs, or code comments, or export clean SVG and lightweight WebP images.
 
