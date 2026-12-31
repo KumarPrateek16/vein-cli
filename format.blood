@@ -1,0 +1,379 @@
+/// Exporters (Unicode, Rounded, ASCII, SVG), OSC 52 clipboard encoding, and JSON persistence.
+namespace vein
+
+@derive(std.Json)
+priv struct SavedDoc {
+    version: u64 = 1u64,
+    grid_on: bool = true,
+    charset: str = "unicode",
+    orthogonal: bool = true,
+    shapes: Vec<SavedShape> = [],
+}
+
+@derive(std.Json)
+priv struct SavedShape {
+    id: u64 = 1u64,
+    kind: str = "rect",
+    color: u8 = 0u8,
+    x: i64 = 0,
+    y: i64 = 0,
+    w: i64 = 0,
+    h: i64 = 0,
+    x2: i64 = 0,
+    y2: i64 = 0,
+    text: str = "",
+    charset: str = "unicode",
+    arrow: bool = false,
+    orthogonal: bool = true,
+    points: Vec<i64> = [],
+}
+
+priv fn parse_charset(s: str) -> Charset {
+    if s == "rounded" {
+        Charset.Rounded
+    } else if s == "ascii" {
+        Charset.Ascii
+    } else {
+        Charset.Unicode
+    }
+}
+
+pub fn export_text(doc: Document, mode: Charset) -> str {
+    let .Some(b) = doc_bounds(doc) else { return "" }
+    let w = b.w.to_u64()
+    let h = b.h.to_u64()
+    let buf = render_document(doc, b.x, b.y, w, h, .Some(mode))
+    let out = std.bytes.Bytes.with_capacity((w * 4u64 + 1u64) * h)
+    for row in 0u64..h {
+        if row > 0u64 { out.push_byte(10u8) }
+        let base = row * w
+        let last = w
+        while last > 0u64 && buf.glyphs[base + last - 1u64] == 32u32 {
+            last -= 1u64
+        }
+        for col in 0u64..last {
+            let scalar = buf.glyphs[base + col]
+            let _ = out.push_scalar(scalar)
+        }
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+priv fn svg_color(idx: u8) -> str {
+    match idx % COLOR_COUNT {
+        0 => "#e4e4e7",
+        1 => "#7aa2f7",
+        2 => "#9ece6a",
+        3 => "#e0af68",
+        4 => "#f7768e",
+        5 => "#bb9af7",
+        _ => "#7dcfff",
+    }
+}
+
+priv fn push_xml_escaped(mut out: std.bytes.Bytes, s: str) {
+    let i = 0u64
+    let n = s.len()
+    while i < n {
+        let ch = s.byte(i)
+        match ch {
+            38u8 => out.push_str("&amp;"),
+            60u8 => out.push_str("&lt;"),
+            62u8 => out.push_str("&gt;"),
+            34u8 => out.push_str("&quot;"),
+            39u8 => out.push_str("&apos;"),
+            _ => out.push_byte(ch),
+        }
+        i += 1u64
+    }
+}
+
+priv fn push_svg_multiline_text(mut out: std.bytes.Bytes, cx: i64, cy: i64, text: str, color: str, anchor: str) {
+    if text.is_empty() { return }
+    let lines = text.lines()
+    let line_h = 18i64
+    let n_lines = lines.len().to_i64()
+    let start_y = cy - ((n_lines - 1i64) * line_h) / 2i64 + 5i64
+    for li in 0i64..n_lines {
+        out.push_str("  <text x=\"")
+        out.push_i64(cx)
+        out.push_str("\" y=\"")
+        out.push_i64(start_y + li * line_h)
+        out.push_str("\" fill=\"")
+        out.push_str(color)
+        out.push_str("\" font-family=\"ui-monospace,SFMono-Regular,Menlo,monospace\" font-size=\"14\" text-anchor=\"")
+        out.push_str(anchor)
+        out.push_str("\">")
+        push_xml_escaped(mut out, lines[li.to_u64()])
+        out.push_str("</text>\n")
+    }
+}
+
+pub fn export_svg(doc: Document) -> str {
+    let cell_w = 10i64
+    let cell_h = 20i64
+    let pad = 20i64
+    let (ox, oy, bw, bh) = match doc_bounds(doc) {
+        .Some(b) => (b.x, b.y, b.w, b.h),
+        .None => (0i64, 0i64, 20i64, 10i64),
+    }
+    let svg_w = bw * cell_w + pad * 2i64
+    let svg_h = bh * cell_h + pad * 2i64
+    let out = std.bytes.Bytes.with_capacity(2048u64)
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ")
+    out.push_i64(svg_w)
+    out.push_byte(32u8)
+    out.push_i64(svg_h)
+    out.push_str("\" width=\"")
+    out.push_i64(svg_w)
+    out.push_str("\" height=\"")
+    out.push_i64(svg_h)
+    out.push_str("\">\n")
+    out.push_str("  <defs>\n")
+    for ci in 0u8..COLOR_COUNT {
+        let col = svg_color(ci)
+        out.push_str("    <marker id=\"arr-")
+        out.push_u64(ci.to_u64())
+        out.push_str("\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\">\n")
+        out.push_str("      <path d=\"M 0 1 L 10 5 L 0 9 z\" fill=\"")
+        out.push_str(col)
+        out.push_str("\"/>\n    </marker>\n")
+    }
+    out.push_str("  </defs>\n")
+    out.push_str("  <rect width=\"100%\" height=\"100%\" fill=\"#111318\" rx=\"8\"/>\n")
+
+    for s in doc.shapes {
+        let col = svg_color(s.color)
+        match s.kind {
+            ShapeKind.Rect { x, y, w, h, label, charset } => {
+                let px = (x - ox) * cell_w + pad
+                let py = (y - oy) * cell_h + pad
+                let pw = w * cell_w
+                let ph = h * cell_h
+                let rx = if charset is Charset.Rounded { 10i64 } else { 2i64 }
+                out.push_str("  <rect x=\"")
+                out.push_i64(px)
+                out.push_str("\" y=\"")
+                out.push_i64(py)
+                out.push_str("\" width=\"")
+                out.push_i64(pw)
+                out.push_str("\" height=\"")
+                out.push_i64(ph)
+                out.push_str("\" rx=\"")
+                out.push_i64(rx)
+                out.push_str("\" fill=\"#181b22\" stroke=\"")
+                out.push_str(col)
+                out.push_str("\" stroke-width=\"2\"/>\n")
+                push_svg_multiline_text(mut out, px + pw / 2i64, py + ph / 2i64, label, col, "middle")
+            },
+            ShapeKind.Diamond { x, y, w, h, label, charset: _ } => {
+                let px = (x - ox) * cell_w + pad
+                let py = (y - oy) * cell_h + pad
+                let pw = w * cell_w
+                let ph = h * cell_h
+                let cx = px + pw / 2i64
+                let cy = py + ph / 2i64
+                out.push_str("  <polygon points=\"")
+                out.push_i64(cx); out.push_byte(44u8); out.push_i64(py); out.push_byte(32u8)
+                out.push_i64(px + pw); out.push_byte(44u8); out.push_i64(cy); out.push_byte(32u8)
+                out.push_i64(cx); out.push_byte(44u8); out.push_i64(py + ph); out.push_byte(32u8)
+                out.push_i64(px); out.push_byte(44u8); out.push_i64(cy)
+                out.push_str("\" fill=\"#181b22\" stroke=\"")
+                out.push_str(col)
+                out.push_str("\" stroke-width=\"2\"/>\n")
+                push_svg_multiline_text(mut out, cx, cy, label, col, "middle")
+            },
+            ShapeKind.Text { x, y, text } => {
+                let px = (x - ox) * cell_w + pad
+                let py = (y - oy) * cell_h + pad + 14i64
+                let lines = text.lines()
+                for li in 0u64..lines.len() {
+                    out.push_str("  <text x=\"")
+                    out.push_i64(px)
+                    out.push_str("\" y=\"")
+                    out.push_i64(py + li.to_i64() * 18i64)
+                    out.push_str("\" fill=\"")
+                    out.push_str(col)
+                    out.push_str("\" font-family=\"ui-monospace,SFMono-Regular,Menlo,monospace\" font-size=\"14\">")
+                    push_xml_escaped(mut out, lines[li])
+                    out.push_str("</text>\n")
+                }
+            },
+            ShapeKind.Line { x1, y1, x2, y2, arrow, orthogonal } => {
+                let sx = (x1 - ox) * cell_w + pad + cell_w / 2i64
+                let sy = (y1 - oy) * cell_h + pad + cell_h / 2i64
+                let ex = (x2 - ox) * cell_w + pad + cell_w / 2i64
+                let ey = (y2 - oy) * cell_h + pad + cell_h / 2i64
+                out.push_str("  <path d=\"M ")
+                out.push_i64(sx); out.push_byte(32u8); out.push_i64(sy)
+                if orthogonal && x1 != x2 && y1 != y2 {
+                    out.push_str(" L "); out.push_i64(ex); out.push_byte(32u8); out.push_i64(sy)
+                }
+                out.push_str(" L "); out.push_i64(ex); out.push_byte(32u8); out.push_i64(ey)
+                out.push_str("\" fill=\"none\" stroke=\"")
+                out.push_str(col)
+                out.push_str("\" stroke-width=\"2\" stroke-linejoin=\"round\"")
+                if arrow {
+                    out.push_str(" marker-end=\"url(#arr-")
+                    out.push_u64((s.color % COLOR_COUNT).to_u64())
+                    out.push_str(")\"")
+                }
+                out.push_str("/>\n")
+            },
+            ShapeKind.Stroke { points } => {
+                if points.len() == 0u64 { continue }
+                out.push_str("  <polyline points=\"")
+                for i in 0u64..points.len() {
+                    if i > 0u64 { out.push_byte(32u8) }
+                    let px = (points[i].x - ox * 2i64) * 5i64 + pad
+                    let py = (points[i].y - oy * 4i64) * 5i64 + pad
+                    out.push_i64(px); out.push_byte(44u8); out.push_i64(py)
+                }
+                out.push_str("\" fill=\"none\" stroke=\"")
+                out.push_str(col)
+                out.push_str("\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n")
+            },
+        }
+    }
+
+    out.push_str("</svg>\n")
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+pub fn save_json(doc: Document) -> str {
+    let saved_shapes = Vec.with_capacity<SavedShape>(doc.shapes.len())
+    for s in doc.shapes {
+        let ss = match s.kind {
+            ShapeKind.Rect { x, y, w, h, label, charset } => SavedShape {
+                id: s.id, kind: "rect", color: s.color, x, y, w, h,
+                text: label.clone(), charset: charset_name(charset),
+            },
+            ShapeKind.Diamond { x, y, w, h, label, charset } => SavedShape {
+                id: s.id, kind: "diamond", color: s.color, x, y, w, h,
+                text: label.clone(), charset: charset_name(charset),
+            },
+            ShapeKind.Text { x, y, text } => SavedShape {
+                id: s.id, kind: "text", color: s.color, x, y,
+                text: text.clone(),
+            },
+            ShapeKind.Line { x1, y1, x2, y2, arrow, orthogonal } => SavedShape {
+                id: s.id, kind: "line", color: s.color, x: x1, y: y1, x2, y2,
+                arrow, orthogonal,
+            },
+            ShapeKind.Stroke { points } => {
+                let flat = Vec.with_capacity<i64>(points.len() * 2u64)
+                for p in points {
+                    flat.push(p.x)
+                    flat.push(p.y)
+                }
+                SavedShape {
+                    id: s.id, kind: "stroke", color: s.color, points: move flat,
+                }
+            },
+        }
+        saved_shapes.push(move ss)
+    }
+    let sd = SavedDoc {
+        version: 1u64,
+        grid_on: doc.grid_on,
+        charset: charset_name(doc.charset),
+        orthogonal: doc.orthogonal,
+        shapes: move saved_shapes,
+    }
+    let raw = std.json.encode<SavedDoc>(sd)
+    (try std.json.format_pretty(raw)).ok() ?? raw
+}
+
+pub fn load_json(text: str) -> Document fails { std.json.Bad, std.Malformed } {
+    let sd = std.json.decode<SavedDoc>(text)?
+    let doc = Document.new()
+    doc.grid_on = sd.grid_on
+    doc.charset = parse_charset(sd.charset)
+    doc.orthogonal = sd.orthogonal
+    let max_id = 0u64
+    for ss in sd.shapes {
+        let id = if ss.id == 0u64 { max_id + 1u64 } else { ss.id }
+        if id > max_id { max_id = id }
+        let color = ss.color % COLOR_COUNT
+        let kind = match ss.kind {
+            "rect" => ShapeKind.Rect {
+                x: ss.x, y: ss.y,
+                w: max_i64(MIN_BOX_W, ss.w),
+                h: max_i64(MIN_BOX_H, ss.h),
+                label: ss.text.clone(),
+                charset: parse_charset(ss.charset),
+            },
+            "diamond" => ShapeKind.Diamond {
+                x: ss.x, y: ss.y,
+                w: max_i64(MIN_DIAMOND_W, ss.w),
+                h: max_i64(MIN_DIAMOND_H, ss.h),
+                label: ss.text.clone(),
+                charset: parse_charset(ss.charset),
+            },
+            "text" => ShapeKind.Text {
+                x: ss.x, y: ss.y, text: ss.text.clone(),
+            },
+            "line" => ShapeKind.Line {
+                x1: ss.x, y1: ss.y, x2: ss.x2, y2: ss.y2,
+                arrow: ss.arrow, orthogonal: ss.orthogonal,
+            },
+            "stroke" => {
+                if ss.points.len() % 2u64 != 0u64 { fail std.Malformed { at: 0u64 } }
+                let pts = Vec.with_capacity<Dot>(ss.points.len() / 2u64)
+                let i = 0u64
+                while i + 1u64 < ss.points.len() {
+                    pts.push(Dot { x: ss.points[i], y: ss.points[i + 1u64] })
+                    i += 2u64
+                }
+                ShapeKind.Stroke { points: move pts }
+            },
+            _ => fail std.Malformed { at: 0u64 },
+        }
+        doc.shapes.push(Shape { id, kind, color })
+    }
+    doc.next_id = max_id + 1u64
+    doc
+}
+
+pub fn clipboard_seq(text: str) -> str {
+    terminal.clip_seq(text)
+}
+
+test "export unicode and ascii text" {
+    let doc = Document.new()
+    let _ = doc.add_shape(ShapeKind.Rect { x: 2, y: 3, w: 7, h: 3, label: "hi", charset: Charset.Unicode })
+    let u = export_text(doc, Charset.Unicode)
+    assert u.contains("┌") && u.contains("hi") && u.contains("┘")
+    let a = export_text(doc, Charset.Ascii)
+    assert a.contains("+") && a.contains("-") && a.contains("hi")
+}
+
+test "export svg escapes xml and emits shapes" {
+    let doc = Document.new()
+    let _ = doc.add_shape(ShapeKind.Rect { x: 0, y: 0, w: 10, h: 3, label: "A<B>&C", charset: Charset.Rounded })
+    let _ = doc.add_shape(ShapeKind.Line { x1: 9, y1: 1, x2: 15, y2: 4, arrow: true, orthogonal: true })
+    let pts: Vec<Dot> = [Dot { x: 0, y: 0 }, Dot { x: 4, y: 4 }]
+    let _ = doc.add_shape(ShapeKind.Stroke { points: move pts })
+    let svg = export_svg(doc)
+    assert svg.starts_with("<svg ") && svg.ends_with("</svg>\n")
+    assert svg.contains("A&lt;B&gt;&amp;C")
+    assert svg.contains("<marker id=\"arr-0\"")
+    assert svg.contains("<polyline ")
+}
+
+test "json save and load round trip" {
+    let doc = Document.new()
+    doc.charset = Charset.Rounded
+    doc.color = 2u8
+    let _ = doc.add_shape(ShapeKind.Rect { x: 1, y: 2, w: 10, h: 5, label: "client", charset: Charset.Rounded })
+    let _ = doc.add_shape(ShapeKind.Diamond { x: 14, y: 1, w: 11, h: 5, label: "ok?", charset: Charset.Unicode })
+    let _ = doc.add_shape(ShapeKind.Text { x: 2, y: 8, text: "note" })
+    let _ = doc.add_shape(ShapeKind.Line { x1: 10, y1: 4, x2: 14, y2: 3, arrow: true, orthogonal: true })
+    let pts: Vec<Dot> = [Dot { x: 2, y: 4 }, Dot { x: 6, y: 8 }]
+    let _ = doc.add_shape(ShapeKind.Stroke { points: move pts })
+    let json = save_json(doc)
+    let loaded = load_json(json)?
+    assert loaded.charset == Charset.Rounded
+    assert loaded.shapes.len() == doc.shapes.len()
+    assert loaded.shapes == doc.shapes
+}
