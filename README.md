@@ -53,7 +53,7 @@ vein
 ## Features
 
 - **Minimal Welcome Menu** — New sessions open a clean obsidian-black & crimson-red start screen with **New File**, **Open File**, **Profiles**, **Keybinds**, and **Settings** (`↑↓←→` / `hjkl` + `Enter`, or direct hotkeys).
-- **Drawing Profiles + Custom Profiles (`p`)** — Built-in **Architecture**, **ASCII**, **Flowchart**, and **Sketch** profiles, plus **custom profiles** saved from your current canvas settings (`c` inside Profiles, `d` to delete). Active profile persists inside `.vein.json`.
+- **Drawing Profiles + Custom Profiles (`p`)** — Built-in **Architecture**, **ASCII**, **Flowchart**, **Sketch** (Braille dots), and **Simple** (continuous line scribbles) profiles, plus **custom profiles** saved from your current canvas settings (`c` inside Profiles, `d` to delete). Active profile persists inside `.vein.json`.
 - **Settings & Remappable Keybinds (`,`)** — Toggle `Confirm on quit`, `Show welcome menu`, and `Grid on by default`, reset defaults, or rebind any key with conflict checking. Saved atomically to `~/.config/vein/config.json`.
 - **Robust, Persistent Files** — Built-in **folder browser** (`Ctrl+O` or `vein <dir>`), unsaved-change indicators (`●`), **unsaved-changes confirmation** on both quit (`q`) and open, and **atomic saves** (`std.sys.Fs.write_atomic`).
 - **Shapes, Marquee Selection & Smart Junctions** — Select, Box, Diamond, Text, Line, Arrow (orthogonal or straight), Freehand **Braille pencil** (2×4 sub-cell resolution with ASCII fallback), and **Eraser** (click/drag to erase with single-step undo). Overlapping borders merge automatically (`├`, `┤`, `┬`, `┴`, `┼`). Click-and-drag empty canvas in `Select` to marquee-select multiple elements and move, delete, duplicate, or recolor them together.
