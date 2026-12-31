@@ -1216,6 +1216,55 @@ pub fn handle_event(mut state: AppState, ev: terminal.Event) needs { std.sys.Fs,
     }
 }
 
+priv fn menu_row(
+    mut v: tui.View<AppMsg>,
+    key: str,
+    label: str,
+    right: str,
+    active: bool,
+    fg: ui.tokens.PackedColor,
+    right_fg: ui.tokens.PackedColor,
+    move msg: AppMsg,
+) {
+    let th = v.theme.clone()
+    let bg = if active { th.selected } else { th.overlay }
+    let ptr = if active { "▸ " } else { "  " }
+    let ptr_fg = if active { th.title.foreground } else { th.overlay }
+    v.row_keyed(key, tui.Box {
+        width: .Fill,
+        height: .Fixed { cells: 1u16 },
+        background: bg,
+        align: .Center,
+        padding: tui.Insets.x(1),
+    }) { mut v =>
+        v.text(ptr, tui.TextOptions { foreground: ptr_fg, background: bg, bold: active })
+        v.text_untrusted(label, tui.TextOptions { foreground: if active { th.title.foreground } else { fg }, background: bg, bold: active })
+        v.spacer(tui.Sizing.Fill, tui.Sizing.fixed(1u16))
+        v.text_untrusted(right, tui.TextOptions { foreground: if active { th.text.foreground } else { right_fg }, background: bg })
+        v.on_click(move msg)
+    }
+}
+
+priv fn modal_header(mut v: tui.View<AppMsg>, title: str, right: str) {
+    let th = v.theme.clone()
+    v.row(tui.Box { width: .Fill, height: .Fixed { cells: 1u16 }, align: .Center }) { mut v =>
+        v.text(title, tui.TextOptions { foreground: th.title.foreground, bold: true })
+        v.spacer(tui.Sizing.Fill, tui.Sizing.fixed(1u16))
+        if !right.is_empty() {
+            v.text_untrusted(right, tui.TextOptions { foreground: th.quiet.foreground })
+        }
+    }
+    v.divider(tui.DividerOptions { foreground: th.border, background: th.overlay, axis: .Horizontal })
+    v.text("", tui.TextOptions {})
+}
+
+priv fn modal_footer(mut v: tui.View<AppMsg>, hints: str) {
+    let th = v.theme.clone()
+    v.text("", tui.TextOptions {})
+    v.divider(tui.DividerOptions { foreground: th.border, background: th.overlay, axis: .Horizontal })
+    v.text(hints, tui.TextOptions { foreground: th.faint.foreground })
+}
+
 priv fn draw_toolbar_btn(mut v: tui.View<AppMsg>, state: AppState, label: str, tool: Tool) {
     let active = state.tool == tool
     let th = v.theme.clone()
@@ -1347,128 +1396,7 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
     match state.mode {
         InputMode.Welcome => {
             v.overlay("welcome-modal", tui.Overlay {
-                width: .Fixed { cells: 56u16 },
-                height: .Fixed { cells: 21u16 },
-                background: th.overlay,
-                border: .Rounded,
-                border_color: th.border_focus,
-                padding: tui.Insets.xy(4, 2),
-                align: .Center,
-                justify: .Center,
-                anchor: .Center,
-            }) { mut v =>
-                v.text("◆  vein", tui.TextOptions { foreground: th.title.foreground, bold: true })
-                v.text("", tui.TextOptions {})
-                v.text("", tui.TextOptions {})
-                let sel0 = state.welcome_idx == 0u64
-                v.button("w-new", if sel0 { "▸  New File       n" } else { "   New File       n" }, AppMsg.NewFile, tui.ButtonOptions {
-                    foreground: if sel0 { th.title.foreground } else { th.text.foreground },
-                    background: if sel0 { th.selected } else { th.overlay },
-                    bold: sel0,
-                    padding: tui.Insets.x(3),
-                })
-                v.text("", tui.TextOptions {})
-                let sel1 = state.welcome_idx == 1u64
-                v.button("w-open", if sel1 { "▸  Open File      o" } else { "   Open File      o" }, AppMsg.OpenFolder, tui.ButtonOptions {
-                    foreground: if sel1 { th.title.foreground } else { th.text.foreground },
-                    background: if sel1 { th.selected } else { th.overlay },
-                    bold: sel1,
-                    padding: tui.Insets.x(3),
-                })
-                v.text("", tui.TextOptions {})
-                let sel2 = state.welcome_idx == 2u64
-                v.button("w-prof", if sel2 { "▸  Profiles       p" } else { "   Profiles       p" }, AppMsg.OpenProfiles, tui.ButtonOptions {
-                    foreground: if sel2 { th.title.foreground } else { th.text.foreground },
-                    background: if sel2 { th.selected } else { th.overlay },
-                    bold: sel2,
-                    padding: tui.Insets.x(3),
-                })
-                v.text("", tui.TextOptions {})
-                let sel3 = state.welcome_idx == 3u64
-                v.button("w-keys", if sel3 { "▸  Keybinds       ?" } else { "   Keybinds       ?" }, AppMsg.ToggleHelp, tui.ButtonOptions {
-                    foreground: if sel3 { th.title.foreground } else { th.text.foreground },
-                    background: if sel3 { th.selected } else { th.overlay },
-                    bold: sel3,
-                    padding: tui.Insets.x(3),
-                })
-                v.text("", tui.TextOptions {})
-                let sel4 = state.welcome_idx == 4u64
-                v.button("w-cfg", if sel4 { "▸  Settings       ," } else { "   Settings       ," }, AppMsg.OpenSettings, tui.ButtonOptions {
-                    foreground: if sel4 { th.title.foreground } else { th.text.foreground },
-                    background: if sel4 { th.selected } else { th.overlay },
-                    bold: sel4,
-                    padding: tui.Insets.x(3),
-                })
-                v.text("", tui.TextOptions {})
-                v.text("", tui.TextOptions {})
-                v.text("↑↓ move  ·  ↵ select  ·  q quit", tui.TextOptions { foreground: th.faint.foreground })
-            }
-        },
-        InputMode.Profiles => {
-            v.overlay("profiles-modal", tui.Overlay {
-                width: .Fixed { cells: 60u16 },
-                height: .Hug,
-                background: th.overlay,
-                border: .Rounded,
-                border_color: th.border_focus,
-                padding: tui.Insets.xy(4, 2),
-                align: .Center,
-                justify: .Center,
-                anchor: .Center,
-            }) { mut v =>
-                v.text("◆  Profiles", tui.TextOptions { foreground: th.title.foreground, bold: true })
-                v.text("", tui.TextOptions {})
-                let p0 = state.profile_idx == 0u64
-                v.button("pm-arch", if p0 { "▸  Architecture   rounded · grid" } else { "   Architecture   rounded · grid" }, AppMsg.PickProfile { profile: Profile.Architecture }, tui.ButtonOptions {
-                    foreground: if p0 { th.title.foreground } else { th.text.foreground },
-                    background: if p0 { th.selected } else { th.overlay },
-                    bold: p0, padding: tui.Insets.x(2),
-                })
-                let p1 = state.profile_idx == 1u64
-                v.button("pm-ascii", if p1 { "▸  ASCII          +-| · mono" } else { "   ASCII          +-| · mono" }, AppMsg.PickProfile { profile: Profile.Ascii }, tui.ButtonOptions {
-                    foreground: if p1 { th.title.foreground } else { th.text.foreground },
-                    background: if p1 { th.selected } else { th.overlay },
-                    bold: p1, padding: tui.Insets.x(2),
-                })
-                let p2 = state.profile_idx == 2u64
-                v.button("pm-flow", if p2 { "▸  Flowchart      sharp · diamond" } else { "   Flowchart      sharp · diamond" }, AppMsg.PickProfile { profile: Profile.Flowchart }, tui.ButtonOptions {
-                    foreground: if p2 { th.title.foreground } else { th.text.foreground },
-                    background: if p2 { th.selected } else { th.overlay },
-                    bold: p2, padding: tui.Insets.x(2),
-                })
-                let p3 = state.profile_idx == 3u64
-                v.button("pm-sketch", if p3 { "▸  Sketch         braille · free" } else { "   Sketch         braille · free" }, AppMsg.PickProfile { profile: Profile.Sketch }, tui.ButtonOptions {
-                    foreground: if p3 { th.title.foreground } else { th.text.foreground },
-                    background: if p3 { th.selected } else { th.overlay },
-                    bold: p3, padding: tui.Insets.x(2),
-                })
-                if state.config.custom_profiles.len() > 0u64 {
-                    v.text("", tui.TextOptions {})
-                    v.text("Custom Profiles", tui.TextOptions { foreground: th.quiet.foreground })
-                    for i in 0u64..state.config.custom_profiles.len() {
-                        let cp = state.config.custom_profiles[i]
-                        let sel = state.profile_idx == 4u64 + i
-                        let prefix = if sel { "▸  " } else { "   " }
-                        v.button("pm-c-$i", "$prefix${cp.name}  (${cp.charset})", AppMsg.PickCustomProfile { idx: i }, tui.ButtonOptions {
-                            foreground: if sel { th.title.foreground } else { th.text.foreground },
-                            background: if sel { th.selected } else { th.overlay },
-                            bold: sel, padding: tui.Insets.x(2),
-                        })
-                    }
-                }
-                v.text("", tui.TextOptions {})
-                v.button("pm-add", "+  Save Current as Custom Profile (c)", AppMsg.NewCustomProfile, tui.ButtonOptions {
-                    foreground: th.title.foreground,
-                    background: th.raised,
-                    bold: true, padding: tui.Insets.x(2),
-                })
-                v.text("", tui.TextOptions {})
-                v.text("↑↓ choose · ↵ apply · c new · d del · Esc back", tui.TextOptions { foreground: th.faint.foreground })
-            }
-        },
-        InputMode.Settings => {
-            v.overlay("settings-modal", tui.Overlay {
-                width: .Fixed { cells: 64u16 },
+                width: .Fixed { cells: 48u16 },
                 height: .Hug,
                 background: th.overlay,
                 border: .Rounded,
@@ -1477,39 +1405,76 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                 gap: 0u8,
                 anchor: .Center,
             }) { mut v =>
-                v.text("◆  Settings & Keybinds", tui.TextOptions { foreground: th.title.foreground, bold: true })
-                v.text_untrusted(state.config_path, tui.TextOptions { foreground: th.faint.foreground })
-                v.text("", tui.TextOptions {})
-                let s0 = state.settings_idx == 0u64
-                let q_lbl = if state.config.settings.confirm_quit { "on" } else { "off" }
-                v.button("st-0", if s0 { "▸ Confirm on quit: $q_lbl" } else { "  Confirm on quit: $q_lbl" }, AppMsg.SettingsSelect { idx: 0u64 }, tui.ButtonOptions {
-                    foreground: if s0 { th.title.foreground } else { th.text.foreground },
-                    background: if s0 { th.selected } else { th.overlay },
-                    bold: s0, width: .Fill, padding: tui.Insets.x(1),
-                })
-                let s1 = state.settings_idx == 1u64
-                let w_lbl = if state.config.settings.show_welcome { "on" } else { "off" }
-                v.button("st-1", if s1 { "▸ Show welcome menu: $w_lbl" } else { "  Show welcome menu: $w_lbl" }, AppMsg.SettingsSelect { idx: 1u64 }, tui.ButtonOptions {
-                    foreground: if s1 { th.title.foreground } else { th.text.foreground },
-                    background: if s1 { th.selected } else { th.overlay },
-                    bold: s1, width: .Fill, padding: tui.Insets.x(1),
-                })
-                let s2 = state.settings_idx == 2u64
-                let g_lbl = if state.config.settings.grid_on_default { "on" } else { "off" }
-                v.button("st-2", if s2 { "▸ Grid on by default: $g_lbl" } else { "  Grid on by default: $g_lbl" }, AppMsg.SettingsSelect { idx: 2u64 }, tui.ButtonOptions {
-                    foreground: if s2 { th.title.foreground } else { th.text.foreground },
-                    background: if s2 { th.selected } else { th.overlay },
-                    bold: s2, width: .Fill, padding: tui.Insets.x(1),
-                })
-                let s3 = state.settings_idx == 3u64
-                v.button("st-3", if s3 { "▸ Reset all defaults" } else { "  Reset all defaults" }, AppMsg.SettingsSelect { idx: 3u64 }, tui.ButtonOptions {
-                    foreground: if s3 { th.warn.foreground } else { th.quiet.foreground },
-                    background: if s3 { th.selected } else { th.overlay },
-                    bold: s3, width: .Fill, padding: tui.Insets.x(1),
-                })
+                v.row(tui.Box { width: .Fill, height: .Fixed { cells: 1u16 }, align: .Center, justify: .Center }) { mut v =>
+                    v.text("◆  vein", tui.TextOptions { foreground: th.title.foreground, bold: true })
+                }
                 v.text("", tui.TextOptions {})
                 v.divider(tui.DividerOptions { foreground: th.border, background: th.overlay, axis: .Horizontal })
-                v.text("Keybinds (↵ to rebind)", tui.TextOptions { foreground: th.quiet.foreground })
+                v.text("", tui.TextOptions {})
+                menu_row(mut v, "w-new", "New File", "n", state.welcome_idx == 0u64, th.text.foreground, th.faint.foreground, AppMsg.NewFile)
+                v.text("", tui.TextOptions {})
+                menu_row(mut v, "w-open", "Open File", "o", state.welcome_idx == 1u64, th.text.foreground, th.faint.foreground, AppMsg.OpenFolder)
+                v.text("", tui.TextOptions {})
+                menu_row(mut v, "w-prof", "Profiles", "p", state.welcome_idx == 2u64, th.text.foreground, th.faint.foreground, AppMsg.OpenProfiles)
+                v.text("", tui.TextOptions {})
+                menu_row(mut v, "w-keys", "Keybinds", "?", state.welcome_idx == 3u64, th.text.foreground, th.faint.foreground, AppMsg.ToggleHelp)
+                v.text("", tui.TextOptions {})
+                menu_row(mut v, "w-cfg", "Settings", ",", state.welcome_idx == 4u64, th.text.foreground, th.faint.foreground, AppMsg.OpenSettings)
+                modal_footer(mut v, "↑↓ move · ↵ open · Esc draw · q quit")
+            }
+        },
+        InputMode.Profiles => {
+            v.overlay("profiles-modal", tui.Overlay {
+                width: .Fixed { cells: 56u16 },
+                height: .Hug,
+                background: th.overlay,
+                border: .Rounded,
+                border_color: th.border_focus,
+                padding: tui.Insets.xy(3, 1),
+                gap: 0u8,
+                anchor: .Center,
+            }) { mut v =>
+                modal_header(mut v, "◆  Profiles", profile_name(state.profile))
+                menu_row(mut v, "pm-arch", "Architecture", "rounded · grid", state.profile_idx == 0u64, th.text.foreground, th.quiet.foreground, AppMsg.PickProfile { profile: Profile.Architecture })
+                menu_row(mut v, "pm-ascii", "ASCII", "+-| · mono", state.profile_idx == 1u64, th.text.foreground, th.quiet.foreground, AppMsg.PickProfile { profile: Profile.Ascii })
+                menu_row(mut v, "pm-flow", "Flowchart", "sharp · diamond", state.profile_idx == 2u64, th.text.foreground, th.quiet.foreground, AppMsg.PickProfile { profile: Profile.Flowchart })
+                menu_row(mut v, "pm-sketch", "Sketch", "braille · free", state.profile_idx == 3u64, th.text.foreground, th.quiet.foreground, AppMsg.PickProfile { profile: Profile.Sketch })
+                if state.config.custom_profiles.len() > 0u64 {
+                    v.text("", tui.TextOptions {})
+                    v.text("  Custom", tui.TextOptions { foreground: th.faint.foreground })
+                    for i in 0u64..state.config.custom_profiles.len() {
+                        let cp = state.config.custom_profiles[i]
+                        let tag = if cp.grid_on { "${cp.charset} · grid" } else { "${cp.charset} · free" }
+                        menu_row(mut v, "pm-c-$i", cp.name, tag, state.profile_idx == 4u64 + i, th.text.foreground, th.quiet.foreground, AppMsg.PickCustomProfile { idx: i })
+                    }
+                }
+                v.text("", tui.TextOptions {})
+                menu_row(mut v, "pm-add", "+  Save current as custom profile", "c", false, th.title.foreground, th.faint.foreground, AppMsg.NewCustomProfile)
+                modal_footer(mut v, "↑↓ move · ↵ apply · c new · d del · Esc back")
+            }
+        },
+        InputMode.Settings => {
+            v.overlay("settings-modal", tui.Overlay {
+                width: .Fixed { cells: 60u16 },
+                height: .Hug,
+                background: th.overlay,
+                border: .Rounded,
+                border_color: th.border_focus,
+                padding: tui.Insets.xy(3, 1),
+                gap: 0u8,
+                anchor: .Center,
+            }) { mut v =>
+                modal_header(mut v, "◆  Settings", basename_of(state.config_path))
+                let q_lbl = if state.config.settings.confirm_quit { "on" } else { "off" }
+                menu_row(mut v, "st-0", "Confirm on quit", q_lbl, state.settings_idx == 0u64, th.text.foreground, if state.config.settings.confirm_quit { th.title.foreground } else { th.faint.foreground }, AppMsg.SettingsSelect { idx: 0u64 })
+                let w_lbl = if state.config.settings.show_welcome { "on" } else { "off" }
+                menu_row(mut v, "st-1", "Show welcome menu", w_lbl, state.settings_idx == 1u64, th.text.foreground, if state.config.settings.show_welcome { th.title.foreground } else { th.faint.foreground }, AppMsg.SettingsSelect { idx: 1u64 })
+                let g_lbl = if state.config.settings.grid_on_default { "on" } else { "off" }
+                menu_row(mut v, "st-2", "Grid on by default", g_lbl, state.settings_idx == 2u64, th.text.foreground, if state.config.settings.grid_on_default { th.title.foreground } else { th.faint.foreground }, AppMsg.SettingsSelect { idx: 2u64 })
+                menu_row(mut v, "st-3", "Reset all defaults", "reset", state.settings_idx == 3u64, th.quiet.foreground, th.faint.foreground, AppMsg.SettingsSelect { idx: 3u64 })
+                v.text("", tui.TextOptions {})
+                v.divider(tui.DividerOptions { foreground: th.border, background: th.overlay, axis: .Horizontal })
+                v.text("  Keybinds", tui.TextOptions { foreground: th.faint.foreground })
                 let ktotal = keybind_count()
                 let kb_sel = if state.settings_idx >= 4u64 { state.settings_idx - 4u64 } else { 0u64 }
                 let win = 9u64
@@ -1517,160 +1482,132 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                 let end = if start + win < ktotal { start + win } else { ktotal }
                 for ki in start..end {
                     let row_idx = 4u64 + ki
-                    let sel = state.settings_idx == row_idx
                     let waiting = state.rebinding is .Some(rk) && rk == ki
-                    let kstr = if waiting { "<press key>" } else { get_keybind(state.config.keybinds, ki) }
-                    let prefix = if sel { "▸ " } else { "  " }
-                    v.button("kb-$ki", "$prefix${keybind_name(ki)} : $kstr", AppMsg.SettingsSelect { idx: row_idx }, tui.ButtonOptions {
-                        foreground: if waiting { th.warn.foreground } else if sel { th.title.foreground } else { th.text.foreground },
-                        background: if sel { th.selected } else { th.overlay },
-                        bold: sel, width: .Fill, padding: tui.Insets.x(1),
-                    })
+                    let kstr = if waiting { "press key…" } else { get_keybind(state.config.keybinds, ki) }
+                    let rfg = if waiting { th.warn.foreground } else { th.quiet.foreground }
+                    menu_row(mut v, "kb-$ki", keybind_name(ki), kstr, state.settings_idx == row_idx, th.text.foreground, rfg, AppMsg.SettingsSelect { idx: row_idx })
                 }
-                v.text("", tui.TextOptions {})
-                v.text("↑↓ move · ↵ toggle/rebind · Esc close", tui.TextOptions { foreground: th.faint.foreground })
+                modal_footer(mut v, "↑↓ move  ·  ↵ toggle/rebind  ·  Esc close")
             }
         },
         InputMode.ConfirmQuit => {
             v.overlay("quit-modal", tui.Overlay {
-                width: .Fixed { cells: 56u16 },
-                height: .Hug,
-                background: th.overlay,
-                border: .Rounded,
-                border_color: th.border_focus,
-                padding: tui.Insets.xy(3, 1),
-                gap: 0u8,
-                anchor: .Center,
-            }) { mut v =>
-                v.text("◆  Quit vein?", tui.TextOptions { foreground: th.title.foreground, bold: true })
-                v.text("", tui.TextOptions {})
-                if state.doc.dirty {
-                    v.text_untrusted("Unsaved changes in ${basename_of(state.file_path)}.", tui.TextOptions { foreground: th.warn.foreground, bold: true })
-                    v.text("Are you sure you want to exit without saving?", tui.TextOptions { foreground: th.quiet.foreground })
-                } else {
-                    v.text("Are you sure you want to exit vein?", tui.TextOptions { foreground: th.text.foreground })
-                }
-                v.text("", tui.TextOptions {})
-                v.row(tui.Box { width: .Fill, height: .Fixed { cells: 1u16 }, align: .Center, gap: 2u8 }) { mut v =>
-                    v.button("q-yes", "Yes, Quit (y)", AppMsg.ConfirmQuitYes, tui.ButtonOptions {
-                        foreground: ui.tokens.PackedColor.hex(0xffffffu32),
-                        background: th.accent.foreground,
-                        bold: true,
-                        padding: tui.Insets.x(2),
-                    })
-                    if state.doc.dirty {
-                        v.button("q-save", "Save & Quit (s)", AppMsg.SaveAndQuit, tui.ButtonOptions {
-                            foreground: th.title.foreground,
-                            background: th.selected,
-                            bold: true,
-                            padding: tui.Insets.x(2),
-                        })
-                    }
-                    v.button("q-no", "No, Stay (n)", AppMsg.ConfirmQuitNo, tui.ButtonOptions {
-                        foreground: th.text.foreground,
-                        background: th.raised,
-                        padding: tui.Insets.x(2),
-                    })
-                }
-            }
-        },
-        InputMode.EditText => {
-            v.overlay("edit-modal", tui.Overlay {
-                width: .Fixed { cells: 48u16 },
-                height: .Hug,
-                background: th.overlay,
-                border: .Rounded,
-                border_color: th.border_focus,
-                padding: tui.Insets.xy(2, 1),
-                gap: 1u8,
-                anchor: .Center,
-            }) { mut v =>
-                v.text("Edit label", tui.TextOptions { foreground: th.accent.foreground, bold: true })
-                v.text_untrusted("${state.edit_buf}_", tui.TextOptions { foreground: th.text.foreground, background: th.sunken })
-                v.text("Enter to apply · Esc to cancel", tui.TextOptions { foreground: th.faint.foreground })
-            }
-        },
-        InputMode.Prompt { kind } => {
-            v.overlay("prompt-modal", tui.Overlay {
                 width: .Fixed { cells: 52u16 },
                 height: .Hug,
                 background: th.overlay,
                 border: .Rounded,
                 border_color: th.border_focus,
-                padding: tui.Insets.xy(2, 1),
-                gap: 1u8,
-                anchor: .Center,
-            }) { mut v =>
-                v.text(prompt_title(kind), tui.TextOptions { foreground: th.accent.foreground, bold: true })
-                v.text_untrusted("${state.edit_buf}_", tui.TextOptions { foreground: th.text.foreground, background: th.sunken })
-                v.text("Enter to confirm · Esc to cancel", tui.TextOptions { foreground: th.faint.foreground })
-            }
-        },
-        InputMode.Browser => {
-            v.overlay("browser-modal", tui.Overlay {
-                width: .Fixed { cells: 60u16 },
-                height: .Hug,
-                background: th.overlay,
-                border: .Rounded,
-                border_color: th.border_focus,
-                padding: tui.Insets.xy(2, 1),
+                padding: tui.Insets.xy(3, 1),
                 gap: 0u8,
                 anchor: .Center,
             }) { mut v =>
-                v.text("▤ Open Diagram or Folder", tui.TextOptions { foreground: th.accent.foreground, bold: true })
-                v.text_untrusted("dir: ${state.browse_dir}", tui.TextOptions { foreground: th.quiet.foreground })
-                v.text("", tui.TextOptions {})
-                let total = state.browser_entries.len()
-                let win = 12u64
-                let start = if state.browser_idx >= win { state.browser_idx - win + 1u64 } else { 0u64 }
-                let end = if start + win < total { start + win } else { total }
-                for i in start..end {
-                    let e = state.browser_entries[i]
-                    let active = i == state.browser_idx
-                    let icon = if e.is_dir { "▸ " } else { "▤ " }
-                    let row_bg = if active { th.selected } else { th.overlay }
-                    let row_fg = if e.is_dir { th.accent.foreground } else { th.text.foreground }
-                    v.button("br-$i", "$icon${e.name}", AppMsg.BrowserSelect { idx: i }, tui.ButtonOptions {
-                        foreground: row_fg,
-                        background: row_bg,
-                        bold: active,
-                        width: .Fill,
-                        padding: tui.Insets.x(1),
-                    })
-                }
-                if total == 0u64 {
-                    v.text("(no folders or .vein.json files)", tui.TextOptions { foreground: th.faint.foreground })
+                modal_header(mut v, "◆  Quit vein", "")
+                if state.doc.dirty {
+                    v.text_untrusted("Unsaved changes in ${basename_of(state.file_path)}.", tui.TextOptions { foreground: th.warn.foreground, bold: true })
+                    v.text("Exit without saving?", tui.TextOptions { foreground: th.quiet.foreground })
+                } else {
+                    v.text("Exit vein?", tui.TextOptions { foreground: th.text.foreground })
                 }
                 v.text("", tui.TextOptions {})
-                v.text("Enter open · n/+ new file · o path · Bksp up · Esc close", tui.TextOptions { foreground: th.faint.foreground })
+                menu_row(mut v, "q-yes", "Yes, quit", "y", true, th.title.foreground, th.faint.foreground, AppMsg.ConfirmQuitYes)
+                if state.doc.dirty {
+                    menu_row(mut v, "q-save", "Save & quit", "s", false, th.text.foreground, th.faint.foreground, AppMsg.SaveAndQuit)
+                }
+                menu_row(mut v, "q-no", "No, stay", "n", false, th.text.foreground, th.faint.foreground, AppMsg.ConfirmQuitNo)
+                modal_footer(mut v, if state.doc.dirty { "y quit  ·  s save & quit  ·  n/Esc stay" } else { "y/↵ quit  ·  n/Esc stay" })
             }
         },
-        InputMode.Help => {
-            v.overlay("help-modal", tui.Overlay {
-                width: .Fixed { cells: 72u16 },
+        InputMode.EditText => {
+            v.overlay("edit-modal", tui.Overlay {
+                width: .Fixed { cells: 54u16 },
                 height: .Hug,
                 background: th.overlay,
                 border: .Rounded,
                 border_color: th.border_focus,
                 padding: tui.Insets.xy(3, 1),
+                gap: 0u8,
                 anchor: .Center,
             }) { mut v =>
-                v.text("◆  vein — Keyboard & Mouse Reference", tui.TextOptions { foreground: th.title.foreground, bold: true })
-                v.text("", tui.TextOptions {})
-                v.text("1-7       Select / Box / Diamond / Text / Line / Arrow / Pencil", tui.TextOptions { foreground: th.text.foreground })
-                v.text("Mouse     Drag to draw, move, resize corner; wheel to pan", tui.TextOptions { foreground: th.text.foreground })
-                v.text("hjkl/←↓   Move cursor (Shift or HJKL moves selected shape)", tui.TextOptions { foreground: th.text.foreground })
-                v.text("Space/↵   Start/finish shape or select under cursor", tui.TextOptions { foreground: th.text.foreground })
-                v.text("i         Edit label of selected box / diamond / text", tui.TextOptions { foreground: th.text.foreground })
-                v.text("d / ^D    Delete / duplicate selected shape", tui.TextOptions { foreground: th.text.foreground })
-                v.text("[ / ]     Send backward / bring forward", tui.TextOptions { foreground: th.text.foreground })
-                v.text("c / t     Cycle color / charset (unicode, rounded, ascii)", tui.TextOptions { foreground: th.text.foreground })
-                v.text("g / o     Toggle dot grid / orthogonal arrows", tui.TextOptions { foreground: th.text.foreground })
-                v.text("u / ^Z    Undo    ·    r / ^Y   Redo", tui.TextOptions { foreground: th.text.foreground })
-                v.text("y / Y     Copy Unicode / ASCII to clipboard (OSC 52)", tui.TextOptions { foreground: th.text.foreground })
-                v.text("e / E / S / w  Export Unicode / ASCII / SVG / WebP file", tui.TextOptions { foreground: th.text.foreground })
-                v.text("^S / ^O   Save / open .vein.json", tui.TextOptions { foreground: th.text.foreground })
-                v.text("Esc / q   Close modal or deselect / quit", tui.TextOptions { foreground: th.quiet.foreground })
+                modal_header(mut v, "◆  Edit label", "")
+                v.row(tui.Box { width: .Fill, height: .Fixed { cells: 1u16 }, background: th.sunken, padding: tui.Insets.x(1), align: .Center }) { mut v =>
+                    v.text_untrusted("${state.edit_buf}_", tui.TextOptions { foreground: th.text.foreground, background: th.sunken })
+                }
+                modal_footer(mut v, "↵ apply  ·  Esc cancel")
+            }
+        },
+        InputMode.Prompt { kind } => {
+            v.overlay("prompt-modal", tui.Overlay {
+                width: .Fixed { cells: 58u16 },
+                height: .Hug,
+                background: th.overlay,
+                border: .Rounded,
+                border_color: th.border_focus,
+                padding: tui.Insets.xy(3, 1),
+                gap: 0u8,
+                anchor: .Center,
+            }) { mut v =>
+                modal_header(mut v, "◆  ${prompt_title(kind)}", "")
+                v.row(tui.Box { width: .Fill, height: .Fixed { cells: 1u16 }, background: th.sunken, padding: tui.Insets.x(1), align: .Center }) { mut v =>
+                    v.text_untrusted("${state.edit_buf}_", tui.TextOptions { foreground: th.text.foreground, background: th.sunken })
+                }
+                modal_footer(mut v, "↵ confirm  ·  Esc cancel")
+            }
+        },
+        InputMode.Browser => {
+            v.overlay("browser-modal", tui.Overlay {
+                width: .Fixed { cells: 62u16 },
+                height: .Hug,
+                background: th.overlay,
+                border: .Rounded,
+                border_color: th.border_focus,
+                padding: tui.Insets.xy(3, 1),
+                gap: 0u8,
+                anchor: .Center,
+            }) { mut v =>
+                modal_header(mut v, "◆  Open", state.browse_dir)
+                let total = state.browser_entries.len()
+                let win = 10u64
+                let start = if state.browser_idx >= win { state.browser_idx - win + 1u64 } else { 0u64 }
+                let end = if start + win < total { start + win } else { total }
+                for i in start..end {
+                    let e = state.browser_entries[i]
+                    let active = i == state.browser_idx
+                    let tag = if e.is_dir { "dir" } else { "json" }
+                    let fg = if e.is_dir { th.accent.foreground } else { th.text.foreground }
+                    menu_row(mut v, "br-$i", e.name, tag, active, fg, th.faint.foreground, AppMsg.BrowserSelect { idx: i })
+                }
+                if total == 0u64 {
+                    v.text("  (empty folder)", tui.TextOptions { foreground: th.faint.foreground })
+                }
+                modal_footer(mut v, "↑↓ move · ↵ open · n new · o path · ⌫ up · Esc")
+            }
+        },
+        InputMode.Help => {
+            v.overlay("help-modal", tui.Overlay {
+                width: .Fixed { cells: 70u16 },
+                height: .Hug,
+                background: th.overlay,
+                border: .Rounded,
+                border_color: th.border_focus,
+                padding: tui.Insets.xy(3, 1),
+                gap: 0u8,
+                anchor: .Center,
+            }) { mut v =>
+                modal_header(mut v, "◆  Keybinds", "s to customize")
+                v.text("  1-7         Select, Box, Diamond, Text, Line, Arrow, Pencil", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  Mouse       Drag to draw/move, drag ◆ to resize, wheel pan", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  hjkl / ←↓   Move cursor (Shift or HJKL moves selection)", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  + / -       Resize width (Alt+Arrows resizes W/H)", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  Space / ↵   Select or start/finish drawing", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  i / d / ^D  Edit label · Delete · Duplicate", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  [ / ]       Send backward · Bring forward", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  p / c / t   Profile · Color · Style (unicode/rounded/ascii)", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  g / o       Toggle dot grid · Orthogonal arrows", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  u / r       Undo · Redo", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  y / Y       Copy Unicode · ASCII (OSC 52)", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  e/E/S/w     Export Unicode · ASCII · SVG · WebP", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  ^N/^O/^S    New · Open folder · Save atomically", tui.TextOptions { foreground: th.text.foreground })
+                modal_footer(mut v, "s customize  ·  Esc close")
             }
         },
         _ => {},
@@ -1953,10 +1890,12 @@ test "folder browser modal lists entries from MemFs" {
         open_folder_browser(mut state, "diagrams")
         assert state.mode is InputMode.Browser
         let caps = terminal.caps_for("xterm-256color", "truecolor", .None, .None)
-        let rt = tui.Runtime.new<AppMsg>(100u16, 24u16, ui.tokens.Theme.Dark, caps, tui.RunConfig {})
+        let rt = tui.Runtime.new<AppMsg>(120u16, 24u16, ui.tokens.Theme.Dark, caps, tui.RunConfig {})
+        rt.set_theme(vein_theme())
         let _ = rt.render_with_canvas(0u64, { mut v => draw_app(state, mut v) }, { d, l, mut g => paint_board(state, d, l, mut g) })
         let text = rt.capture_text()
-        assert text.contains("Open Diagram or Folder") && text.contains("flow.vein.json")
+        assert text.contains("Open") && text.contains("flow.vein.json") && text.contains("json")
+        assert !text.contains("…")
     }
 }
 
@@ -2017,8 +1956,9 @@ test "q opens quit confirmation modal and n cancels" {
         rt.set_theme(vein_theme())
         let _ = rt.render_with_canvas(0u64, { mut v => draw_app(state, mut v) }, { d, l, mut g => paint_board(state, d, l, mut g) })
         let text = rt.capture_text()
-        assert text.contains("Quit vein?") && text.contains("Unsaved changes")
-        assert text.contains("Yes, Quit") && text.contains("Save & Quit") && text.contains("No, Stay")
+        assert text.contains("Quit vein") && text.contains("Unsaved changes")
+        assert text.contains("Yes, quit") && text.contains("Save & quit") && text.contains("No, stay")
+        assert !text.contains("…")
         handle_event(mut state, terminal.Event.Key { code: 0x6eu32, mods: 0u8, kind: terminal.KEY_PRESS })
         assert state.mode is InputMode.Normal && !state.quit
         handle_event(mut state, terminal.Event.Key { code: 0x71u32, mods: 0u8, kind: terminal.KEY_PRESS })
