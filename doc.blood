@@ -1,0 +1,604 @@
+/// Core document model, shapes, hit-testing, geometry, and undo/redo history for vein.
+namespace vein
+
+pub const MAX_UNDO: u64 = 64u64
+pub const MIN_BOX_W: i64 = 4
+pub const MIN_BOX_H: i64 = 3
+pub const MIN_DIAMOND_W: i64 = 5
+pub const MIN_DIAMOND_H: i64 = 3
+pub const COLOR_COUNT: u8 = 7u8
+
+@derive(std.Eq, std.Show, Copy)
+pub enum Tool {
+    Select,
+    Box,
+    Diamond,
+    Text,
+    Line,
+    Arrow,
+    Pencil,
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub enum Charset {
+    Unicode,
+    Rounded,
+    Ascii,
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub struct Dot {
+    pub x: i64,
+    pub y: i64,
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub struct Bounds {
+    pub x: i64,
+    pub y: i64,
+    pub w: i64,
+    pub h: i64,
+}
+
+@derive(std.Eq, std.Show)
+pub enum ShapeKind {
+    Rect { x: i64, y: i64, w: i64, h: i64, label: str, charset: Charset },
+    Diamond { x: i64, y: i64, w: i64, h: i64, label: str, charset: Charset },
+    Text { x: i64, y: i64, text: str },
+    Line { x1: i64, y1: i64, x2: i64, y2: i64, arrow: bool, orthogonal: bool },
+    Stroke { points: Vec<Dot> },
+}
+
+@derive(std.Eq, std.Show)
+pub struct Shape {
+    pub id: u64,
+    pub kind: ShapeKind,
+    pub color: u8,
+}
+
+pub struct Document {
+    pub shapes: Vec<Shape>,
+    pub next_id: u64 = 1u64,
+    pub selected: Option<u64> = .None,
+    pub pan_x: i64 = 0,
+    pub pan_y: i64 = 0,
+    pub grid_on: bool = true,
+    pub charset: Charset = Charset.Unicode,
+    pub orthogonal: bool = true,
+    pub color: u8 = 0u8,
+    priv undo_stack: Vec<Vec<Shape>> = [],
+    priv redo_stack: Vec<Vec<Shape>> = [],
+}
+
+pub fn Document.new() -> Document {
+    Document {
+        shapes: [],
+    }
+}
+
+pub fn tool_name(t: Tool) -> str {
+    match t {
+        Tool.Select => "Select",
+        Tool.Box => "Box",
+        Tool.Diamond => "Diamond",
+        Tool.Text => "Text",
+        Tool.Line => "Line",
+        Tool.Arrow => "Arrow",
+        Tool.Pencil => "Pencil",
+    }
+}
+
+pub fn tool_short(t: Tool) -> str {
+    match t {
+        Tool.Select => "Sel",
+        Tool.Box => "Box",
+        Tool.Diamond => "Dia",
+        Tool.Text => "Txt",
+        Tool.Line => "Lin",
+        Tool.Arrow => "Arr",
+        Tool.Pencil => "Pen",
+    }
+}
+
+pub fn charset_name(c: Charset) -> str {
+    match c {
+        Charset.Unicode => "unicode",
+        Charset.Rounded => "rounded",
+        Charset.Ascii => "ascii",
+    }
+}
+
+pub fn cycle_charset(c: Charset) -> Charset {
+    match c {
+        Charset.Unicode => Charset.Rounded,
+        Charset.Rounded => Charset.Ascii,
+        Charset.Ascii => Charset.Unicode,
+    }
+}
+
+pub fn color_name(idx: u8) -> str {
+    match idx % COLOR_COUNT {
+        0 => "white",
+        1 => "blue",
+        2 => "green",
+        3 => "yellow",
+        4 => "red",
+        5 => "magenta",
+        _ => "cyan",
+    }
+}
+
+pub fn abs_i64(v: i64) -> i64 {
+    if v < 0 { -v } else { v }
+}
+
+pub fn min_i64(a: i64, b: i64) -> i64 {
+    if a < b { a } else { b }
+}
+
+pub fn max_i64(a: i64, b: i64) -> i64 {
+    if a > b { a } else { b }
+}
+
+pub fn clamp_i64(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+pub fn char_count(s: str) -> i64 {
+    let n = 0i64
+    let i = 0u64
+    let len = s.len()
+    while i < len {
+        let d = std.text.decode_char(s, i)
+        let step = if d.len == 0 { 1u64 } else { d.len }
+        i += step
+        n += 1
+    }
+    n
+}
+
+pub fn text_dimensions(s: str) -> (i64, i64) {
+    if s.is_empty() { return (1, 1) }
+    let lines = s.lines()
+    let h = if lines.len() == 0 { 1i64 } else { lines.len().to_i64() }
+    let w = 1i64
+    for line in lines {
+        let lw = char_count(line)
+        if lw > w { w = lw }
+    }
+    (w, h)
+}
+
+pub fn norm_rect(x1: i64, y1: i64, x2: i64, y2: i64, min_w: i64, min_h: i64) -> Bounds {
+    let lx = min_i64(x1, x2)
+    let ly = min_i64(y1, y2)
+    let rw = max_i64(abs_i64(x2 - x1) + 1, min_w)
+    let rh = max_i64(abs_i64(y2 - y1) + 1, min_h)
+    Bounds { x: lx, y: ly, w: rw, h: rh }
+}
+
+pub fn shape_bounds(s: Shape) -> Bounds {
+    match s.kind {
+        ShapeKind.Rect { x, y, w, h, label: _, charset: _ } => Bounds { x, y, w, h },
+        ShapeKind.Diamond { x, y, w, h, label: _, charset: _ } => Bounds { x, y, w, h },
+        ShapeKind.Text { x, y, text } => {
+            let (tw, th) = text_dimensions(text)
+            Bounds { x, y, w: tw, h: th }
+        },
+        ShapeKind.Line { x1, y1, x2, y2, arrow: _, orthogonal: _ } => {
+            let lx = min_i64(x1, x2)
+            let ly = min_i64(y1, y2)
+            Bounds { x: lx, y: ly, w: abs_i64(x2 - x1) + 1, h: abs_i64(y2 - y1) + 1 }
+        },
+        ShapeKind.Stroke { points } => {
+            if points.len() == 0 {
+                return Bounds { x: 0, y: 0, w: 1, h: 1 }
+            }
+            let min_dx = points[0].x
+            let max_dx = points[0].x
+            let min_dy = points[0].y
+            let max_dy = points[0].y
+            for p in points {
+                if p.x < min_dx { min_dx = p.x }
+                if p.x > max_dx { max_dx = p.x }
+                if p.y < min_dy { min_dy = p.y }
+                if p.y > max_dy { max_dy = p.y }
+            }
+            let cx1 = floor_div(min_dx, 2)
+            let cx2 = floor_div(max_dx, 2)
+            let cy1 = floor_div(min_dy, 4)
+            let cy2 = floor_div(max_dy, 4)
+            Bounds { x: cx1, y: cy1, w: cx2 - cx1 + 1, h: cy2 - cy1 + 1 }
+        },
+    }
+}
+
+pub fn floor_div(a: i64, b: i64) -> i64 {
+    let q = a / b
+    let r = a % b
+    if r < 0 { q - 1 } else { q }
+}
+
+pub fn floor_mod(a: i64, b: i64) -> i64 {
+    let r = a % b
+    if r < 0 { r + b } else { r }
+}
+
+pub fn doc_bounds(doc: Document) -> Option<Bounds> {
+    if doc.shapes.len() == 0 { return .None }
+    let first = shape_bounds(doc.shapes[0])
+    let min_x = first.x
+    let min_y = first.y
+    let max_x = first.x + first.w - 1
+    let max_y = first.y + first.h - 1
+    for i in 1u64..doc.shapes.len() {
+        let b = shape_bounds(doc.shapes[i])
+        if b.x < min_x { min_x = b.x }
+        if b.y < min_y { min_y = b.y }
+        if b.x + b.w - 1 > max_x { max_x = b.x + b.w - 1 }
+        if b.y + b.h - 1 > max_y { max_y = b.y + b.h - 1 }
+    }
+    .Some(Bounds { x: min_x, y: min_y, w: max_x - min_x + 1, h: max_y - min_y + 1 })
+}
+
+pub fn point_on_segment(px: i64, py: i64, x1: i64, y1: i64, x2: i64, y2: i64) -> bool {
+    let lx = min_i64(x1, x2)
+    let rx = max_i64(x1, x2)
+    let ty = min_i64(y1, y2)
+    let by = max_i64(y1, y2)
+    if px < lx - 1 || px > rx + 1 || py < ty - 1 || py > by + 1 { return false }
+    let dx = x2 - x1
+    let dy = y2 - y1
+    let len_sq = dx * dx + dy * dy
+    if len_sq == 0 { return abs_i64(px - x1) <= 1 && abs_i64(py - y1) <= 1 }
+    let cross = abs_i64((px - x1) * dy - (py - y1) * dx)
+    cross * cross <= len_sq
+}
+
+pub fn shape_hit(s: Shape, px: i64, py: i64) -> bool {
+    match s.kind {
+        ShapeKind.Rect { x, y, w, h, label: _, charset: _ } => {
+            px >= x && px < x + w && py >= y && py < y + h
+        },
+        ShapeKind.Diamond { x, y, w, h, label: _, charset: _ } => {
+            let rx = max_i64(1, (w - 1) / 2)
+            let ry = max_i64(1, (h - 1) / 2)
+            let cx = x + rx
+            let cy = y + ry
+            abs_i64(px - cx) * ry + abs_i64(py - cy) * rx <= rx * ry + ry / 2
+        },
+        ShapeKind.Text { x, y, text } => {
+            let (tw, th) = text_dimensions(text)
+            px >= x && px < x + tw && py >= y && py < y + th
+        },
+        ShapeKind.Line { x1, y1, x2, y2, arrow: _, orthogonal } => {
+            if orthogonal {
+                let mx = x2
+                point_on_segment(px, py, x1, y1, mx, y1) || point_on_segment(px, py, mx, y1, x2, y2)
+            } else {
+                point_on_segment(px, py, x1, y1, x2, y2)
+            }
+        },
+        ShapeKind.Stroke { points } => {
+            for p in points {
+                let cx = floor_div(p.x, 2)
+                let cy = floor_div(p.y, 4)
+                if abs_i64(cx - px) <= 1 && abs_i64(cy - py) <= 1 { return true }
+            }
+            false
+        },
+    }
+}
+
+pub fn Document.push_undo(mut doc: Document) {
+    let snap = doc.shapes.clone()
+    doc.undo_stack.push(move snap)
+    if doc.undo_stack.len() > MAX_UNDO {
+        doc.undo_stack.reverse()
+        let _ = try doc.undo_stack.pop()
+        doc.undo_stack.reverse()
+    }
+    doc.redo_stack.clear()
+}
+
+pub fn Document.undo_count(doc: Document) -> u64 { doc.undo_stack.len() }
+pub fn Document.redo_count(doc: Document) -> u64 { doc.redo_stack.len() }
+
+pub fn Document.undo(mut doc: Document) -> bool {
+    if doc.undo_stack.len() == 0 { return false }
+    let prev = try doc.undo_stack.pop()
+    match move prev {
+        .Ok(snap) => {
+            let cur = doc.shapes.clone()
+            doc.redo_stack.push(move cur)
+            doc.shapes = move snap
+            doc.ensure_valid_selection()
+            true
+        },
+        .Err(_) => false,
+    }
+}
+
+pub fn Document.redo(mut doc: Document) -> bool {
+    if doc.redo_stack.len() == 0 { return false }
+    let next = try doc.redo_stack.pop()
+    match move next {
+        .Ok(snap) => {
+            let cur = doc.shapes.clone()
+            doc.undo_stack.push(move cur)
+            doc.shapes = move snap
+            doc.ensure_valid_selection()
+            true
+        },
+        .Err(_) => false,
+    }
+}
+
+pub fn Document.find_index(doc: Document, id: u64) -> Option<u64> {
+    for i in 0u64..doc.shapes.len() {
+        if doc.shapes[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn Document.ensure_valid_selection(mut doc: Document) {
+    if doc.selected is .Some(id) {
+        if doc.find_index(id) is .None {
+            doc.selected = .None
+        }
+    }
+}
+
+pub fn Document.add_shape(mut doc: Document, move kind: ShapeKind) -> u64 {
+    doc.push_undo()
+    let id = doc.next_id
+    doc.next_id = doc.next_id + 1u64
+    let color = doc.color
+    doc.shapes.push(Shape { id, kind, color })
+    doc.selected = .Some(id)
+    id
+}
+
+pub fn Document.hit_test(doc: Document, px: i64, py: i64) -> Option<u64> {
+    let n = doc.shapes.len()
+    let i = n
+    while i > 0u64 {
+        i -= 1u64
+        if shape_hit(doc.shapes[i], px, py) {
+            return .Some(doc.shapes[i].id)
+        }
+    }
+    .None
+}
+
+/// Returns true if `(px, py)` sits on the bottom-right resize handle of the selected shape.
+pub fn Document.hit_resize_handle(doc: Document, px: i64, py: i64) -> bool {
+    let .Some(id) = doc.selected else { return false }
+    let .Some(idx) = doc.find_index(id) else { return false }
+    match doc.shapes[idx].kind {
+        ShapeKind.Rect { x, y, w, h, label: _, charset: _ } => px == x + w - 1 && py == y + h - 1,
+        ShapeKind.Diamond { x, y, w, h, label: _, charset: _ } => px == x + w - 1 && py == y + h - 1,
+        ShapeKind.Line { x1: _, y1: _, x2, y2, arrow: _, orthogonal: _ } => px == x2 && py == y2,
+        _ => false,
+    }
+}
+
+pub fn shape_move(mut s: Shape, dx: i64, dy: i64) {
+    match s.kind {
+        ShapeKind.Rect { x, y, w, h, label, charset } => {
+            s.kind = ShapeKind.Rect { x: x + dx, y: y + dy, w, h, label: label.clone(), charset }
+        },
+        ShapeKind.Diamond { x, y, w, h, label, charset } => {
+            s.kind = ShapeKind.Diamond { x: x + dx, y: y + dy, w, h, label: label.clone(), charset }
+        },
+        ShapeKind.Text { x, y, text } => {
+            s.kind = ShapeKind.Text { x: x + dx, y: y + dy, text: text.clone() }
+        },
+        ShapeKind.Line { x1, y1, x2, y2, arrow, orthogonal } => {
+            s.kind = ShapeKind.Line { x1: x1 + dx, y1: y1 + dy, x2: x2 + dx, y2: y2 + dy, arrow, orthogonal }
+        },
+        ShapeKind.Stroke { points } => {
+            let moved = Vec.with_capacity<Dot>(points.len())
+            for p in points {
+                moved.push(Dot { x: p.x + dx * 2, y: p.y + dy * 4 })
+            }
+            s.kind = ShapeKind.Stroke { points: move moved }
+        },
+    }
+}
+
+pub fn shape_resize_to(mut s: Shape, px: i64, py: i64) {
+    match s.kind {
+        ShapeKind.Rect { x, y, w: _, h: _, label, charset } => {
+            let nw = max_i64(MIN_BOX_W, px - x + 1)
+            let nh = max_i64(MIN_BOX_H, py - y + 1)
+            s.kind = ShapeKind.Rect { x, y, w: nw, h: nh, label: label.clone(), charset }
+        },
+        ShapeKind.Diamond { x, y, w: _, h: _, label, charset } => {
+            let nw = max_i64(MIN_DIAMOND_W, px - x + 1)
+            let nh = max_i64(MIN_DIAMOND_H, py - y + 1)
+            s.kind = ShapeKind.Diamond { x, y, w: nw, h: nh, label: label.clone(), charset }
+        },
+        ShapeKind.Line { x1, y1, x2: _, y2: _, arrow, orthogonal } => {
+            s.kind = ShapeKind.Line { x1, y1, x2: px, y2: py, arrow, orthogonal }
+        },
+        _ => {},
+    }
+}
+
+pub fn Document.move_selected(mut doc: Document, dx: i64, dy: i64, record_undo: bool) -> bool {
+    let .Some(id) = doc.selected else { return false }
+    let .Some(idx) = doc.find_index(id) else { return false }
+    if record_undo { doc.push_undo() }
+    shape_move(mut doc.shapes[idx], dx, dy)
+    true
+}
+
+pub fn Document.resize_selected_to(mut doc: Document, px: i64, py: i64, record_undo: bool) -> bool {
+    let .Some(id) = doc.selected else { return false }
+    let .Some(idx) = doc.find_index(id) else { return false }
+    if record_undo { doc.push_undo() }
+    shape_resize_to(mut doc.shapes[idx], px, py)
+    true
+}
+
+pub fn Document.selected_label(doc: Document) -> Option<str> {
+    let .Some(id) = doc.selected else { return .None }
+    let .Some(idx) = doc.find_index(id) else { return .None }
+    match doc.shapes[idx].kind {
+        ShapeKind.Rect { x: _, y: _, w: _, h: _, label, charset: _ } => .Some(label.clone()),
+        ShapeKind.Diamond { x: _, y: _, w: _, h: _, label, charset: _ } => .Some(label.clone()),
+        ShapeKind.Text { x: _, y: _, text } => .Some(text.clone()),
+        _ => .None,
+    }
+}
+
+pub fn Document.set_selected_label(mut doc: Document, label: str) -> bool {
+    let .Some(id) = doc.selected else { return false }
+    let .Some(idx) = doc.find_index(id) else { return false }
+    doc.push_undo()
+    match doc.shapes[idx].kind {
+        ShapeKind.Rect { x, y, w, h, label: _, charset } => {
+            let (tw, _) = text_dimensions(label)
+            let nw = max_i64(w, tw + 4)
+            doc.shapes[idx].kind = ShapeKind.Rect { x, y, w: nw, h, label: label.clone(), charset }
+            true
+        },
+        ShapeKind.Diamond { x, y, w, h, label: _, charset } => {
+            let (tw, _) = text_dimensions(label)
+            let nw = max_i64(w, tw + 6)
+            doc.shapes[idx].kind = ShapeKind.Diamond { x, y, w: nw, h, label: label.clone(), charset }
+            true
+        },
+        ShapeKind.Text { x, y, text: _ } => {
+            doc.shapes[idx].kind = ShapeKind.Text { x, y, text: label.clone() }
+            true
+        },
+        _ => false,
+    }
+}
+
+pub fn Document.delete_selected(mut doc: Document) -> bool {
+    let .Some(id) = doc.selected else { return false }
+    let .Some(idx) = doc.find_index(id) else { return false }
+    doc.push_undo()
+    let _ = try doc.shapes.remove(idx)
+    doc.selected = .None
+    true
+}
+
+pub fn Document.duplicate_selected(mut doc: Document) -> bool {
+    let .Some(id) = doc.selected else { return false }
+    let .Some(idx) = doc.find_index(id) else { return false }
+    doc.push_undo()
+    let copy = doc.shapes[idx].clone()
+    let new_id = doc.next_id
+    doc.next_id = doc.next_id + 1u64
+    copy.id = new_id
+    shape_move(mut copy, 2, 1)
+    doc.shapes.push(move copy)
+    doc.selected = .Some(new_id)
+    true
+}
+
+pub fn Document.cycle_selected_color(mut doc: Document) -> u8 {
+    doc.color = (doc.color + 1u8) % COLOR_COUNT
+    if doc.selected is .Some(id) && doc.find_index(id) is .Some(idx) {
+        doc.push_undo()
+        doc.shapes[idx].color = doc.color
+    }
+    doc.color
+}
+
+pub fn Document.toggle_selected_orthogonal(mut doc: Document) -> bool {
+    doc.orthogonal = !doc.orthogonal
+    if doc.selected is .Some(id) && doc.find_index(id) is .Some(idx) {
+        if doc.shapes[idx].kind is ShapeKind.Line { x1, y1, x2, y2, arrow, orthogonal: _ } {
+            doc.push_undo()
+            doc.shapes[idx].kind = ShapeKind.Line { x1, y1, x2, y2, arrow, orthogonal: doc.orthogonal }
+        }
+    }
+    doc.orthogonal
+}
+
+pub fn Document.bring_forward(mut doc: Document) -> bool {
+    let .Some(id) = doc.selected else { return false }
+    let .Some(idx) = doc.find_index(id) else { return false }
+    if idx + 1u64 >= doc.shapes.len() { return false }
+    doc.push_undo()
+    let a = doc.shapes[idx].clone()
+    let b = doc.shapes[idx + 1u64].clone()
+    doc.shapes[idx] = move b
+    doc.shapes[idx + 1u64] = move a
+    true
+}
+
+pub fn Document.send_backward(mut doc: Document) -> bool {
+    let .Some(id) = doc.selected else { return false }
+    let .Some(idx) = doc.find_index(id) else { return false }
+    if idx == 0u64 { return false }
+    doc.push_undo()
+    let a = doc.shapes[idx].clone()
+    let b = doc.shapes[idx - 1u64].clone()
+    doc.shapes[idx] = move b
+    doc.shapes[idx - 1u64] = move a
+    true
+}
+
+test "add move resize undo redo" {
+    let doc = Document.new()
+    let id = doc.add_shape(ShapeKind.Rect { x: 2, y: 3, w: 10, h: 5, label: "api", charset: Charset.Unicode })
+    assert doc.shapes.len() == 1u64
+    assert doc.selected == .Some(id)
+    assert doc.hit_test(5, 5) == .Some(id)
+    assert doc.hit_test(0, 0) is .None
+    assert doc.hit_resize_handle(11, 7)
+
+    assert doc.move_selected(4, 2, true)
+    let b1 = shape_bounds(doc.shapes[0])
+    assert b1.x == 6 && b1.y == 5
+
+    assert doc.resize_selected_to(20, 12, true)
+    let b2 = shape_bounds(doc.shapes[0])
+    assert b2.w == 15 && b2.h == 8
+
+    assert doc.undo()
+    let b3 = shape_bounds(doc.shapes[0])
+    assert b3.w == 10 && b3.h == 5
+
+    assert doc.undo()
+    let b4 = shape_bounds(doc.shapes[0])
+    assert b4.x == 2 && b4.y == 3
+
+    assert doc.redo()
+    let b5 = shape_bounds(doc.shapes[0])
+    assert b5.x == 6 && b5.y == 5
+}
+
+test "delete duplicate and z order" {
+    let doc = Document.new()
+    let a = doc.add_shape(ShapeKind.Rect { x: 0, y: 0, w: 8, h: 4, label: "A", charset: Charset.Unicode })
+    let b = doc.add_shape(ShapeKind.Rect { x: 2, y: 1, w: 8, h: 4, label: "B", charset: Charset.Unicode })
+    assert doc.hit_test(4, 2) == .Some(b)
+    assert doc.send_backward()
+    assert doc.hit_test(4, 2) == .Some(a)
+    assert doc.bring_forward()
+    assert doc.hit_test(4, 2) == .Some(b)
+    assert doc.duplicate_selected()
+    assert doc.shapes.len() == 3u64
+    assert doc.delete_selected()
+    assert doc.shapes.len() == 2u64
+    assert doc.undo()
+    assert doc.shapes.len() == 3u64
+}
+
+test "floor div and negative stroke bounds" {
+    assert floor_div(-1, 2) == -1
+    assert floor_div(-2, 2) == -1
+    assert floor_div(-5, 4) == -2
+    assert floor_mod(-1, 4) == 3
+    let pts: Vec<Dot> = [Dot { x: -3, y: -5 }, Dot { x: 3, y: 7 }]
+    let s = Shape { id: 1u64, kind: ShapeKind.Stroke { points: move pts }, color: 0u8 }
+    let b = shape_bounds(s)
+    assert b.x == -2 && b.y == -2 && b.w == 4 && b.h == 4
+}
