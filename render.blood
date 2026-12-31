@@ -491,12 +491,12 @@ pub fn render_document(doc: Document, ox: i64, oy: i64, w: u64, h: u64, override
 pub fn palette_color(idx: u8, fallback: terminal.Color) -> terminal.Color {
     match idx % COLOR_COUNT {
         0 => fallback,
-        1 => terminal.Color.Rgb { r: 122u8, g: 162u8, b: 247u8 }, // blue
-        2 => terminal.Color.Rgb { r: 158u8, g: 206u8, b: 106u8 }, // green
-        3 => terminal.Color.Rgb { r: 224u8, g: 175u8, b: 104u8 }, // yellow
-        4 => terminal.Color.Rgb { r: 247u8, g: 118u8, b: 142u8 }, // red
-        5 => terminal.Color.Rgb { r: 187u8, g: 154u8, b: 247u8 }, // magenta
-        _ => terminal.Color.Rgb { r: 125u8, g: 207u8, b: 255u8 }, // cyan
+        1 => terminal.Color.Rgb { r: 111u8, g: 130u8, b: 168u8 }, // muted steel blue
+        2 => terminal.Color.Rgb { r: 109u8, g: 145u8, b: 116u8 }, // muted sage green
+        3 => terminal.Color.Rgb { r: 184u8, g: 147u8, b: 100u8 }, // muted antique gold
+        4 => terminal.Color.Rgb { r: 184u8, g: 29u8, b: 44u8 },   // deep blood red
+        5 => terminal.Color.Rgb { r: 148u8, g: 99u8, b: 125u8 },  // muted wine plum
+        _ => terminal.Color.Rgb { r: 104u8, g: 143u8, b: 153u8 }, // muted slate teal
     }
 }
 

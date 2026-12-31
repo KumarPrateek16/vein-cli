@@ -86,13 +86,13 @@ pub fn export_text(doc: Document, mode: Charset) -> str {
 
 priv fn svg_color(idx: u8) -> str {
     match idx % COLOR_COUNT {
-        0 => "#e4e4e7",
-        1 => "#7aa2f7",
-        2 => "#9ece6a",
-        3 => "#e0af68",
-        4 => "#f7768e",
-        5 => "#bb9af7",
-        _ => "#7dcfff",
+        0 => "#ddd4d6",
+        1 => "#6f82a8",
+        2 => "#6d9174",
+        3 => "#b89364",
+        4 => "#b81d2c",
+        5 => "#94637d",
+        _ => "#688f99",
     }
 }
 
@@ -165,7 +165,7 @@ pub fn export_svg(doc: Document) -> str {
         out.push_str("\"/>\n    </marker>\n")
     }
     out.push_str("  </defs>\n")
-    out.push_str("  <rect width=\"100%\" height=\"100%\" fill=\"#0a0809\" rx=\"8\"/>\n")
+    out.push_str("  <rect width=\"100%\" height=\"100%\" fill=\"#070506\" rx=\"8\"/>\n")
 
     for s in doc.shapes {
         let col = svg_color(s.color)
@@ -186,7 +186,7 @@ pub fn export_svg(doc: Document) -> str {
                 out.push_i64(ph)
                 out.push_str("\" rx=\"")
                 out.push_i64(rx)
-                out.push_str("\" fill=\"#130e10\" stroke=\"")
+                out.push_str("\" fill=\"#0f0a0c\" stroke=\"")
                 out.push_str(col)
                 out.push_str("\" stroke-width=\"2\"/>\n")
                 push_svg_multiline_text(mut out, px + pw / 2i64, py + ph / 2i64, label, col, "middle")
@@ -203,7 +203,7 @@ pub fn export_svg(doc: Document) -> str {
                 out.push_i64(px + pw); out.push_byte(44u8); out.push_i64(cy); out.push_byte(32u8)
                 out.push_i64(cx); out.push_byte(44u8); out.push_i64(py + ph); out.push_byte(32u8)
                 out.push_i64(px); out.push_byte(44u8); out.push_i64(cy)
-                out.push_str("\" fill=\"#130e10\" stroke=\"")
+                out.push_str("\" fill=\"#0f0a0c\" stroke=\"")
                 out.push_str(col)
                 out.push_str("\" stroke-width=\"2\"/>\n")
                 push_svg_multiline_text(mut out, cx, cy, label, col, "middle")
@@ -427,7 +427,7 @@ pub fn export_webp_file(doc: Document, out_path: str) -> Result<(), str> needs {
     // Fallback: direct SVG -> WebP via ImageMagick.
     let direct = std.sys.command("magick")
     direct.args.push("-background")
-    direct.args.push("#0a0809")
+    direct.args.push("#070506")
     direct.args.push(tmp_svg.clone())
     direct.args.push("-quality")
     direct.args.push("82")

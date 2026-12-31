@@ -112,22 +112,22 @@ pub struct AppState {
 
 pub fn vein_theme() -> tui.Theme {
     tui.Theme {
-        sunken: ui.tokens.PackedColor.hex(0x050405u32),
-        base: ui.tokens.PackedColor.hex(0x0a0809u32),
-        raised: ui.tokens.PackedColor.hex(0x130e10u32),
-        overlay: ui.tokens.PackedColor.hex(0x110c0eu32),
-        selected: ui.tokens.PackedColor.hex(0x3b1118u32),
-        text: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xeae3e5u32), attributes: 0u16 },
-        title: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xff5260u32), attributes: ui.tokens.ATTR_BOLD },
-        quiet: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0x9e8f93u32), attributes: 0u16 },
-        faint: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0x635559u32), attributes: 0u16 },
-        accent: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xe63946u32), attributes: 0u16 },
-        link: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xff6b77u32), attributes: 0u16 },
-        ok: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xe63946u32), attributes: 0u16 },
-        warn: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xff8088u32), attributes: 0u16 },
-        danger: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xff2a3cu32), attributes: 0u16 },
-        border: ui.tokens.PackedColor.hex(0x3a1c21u32),
-        border_focus: ui.tokens.PackedColor.hex(0xe63946u32),
+        sunken: ui.tokens.PackedColor.hex(0x040304u32),
+        base: ui.tokens.PackedColor.hex(0x070506u32),
+        raised: ui.tokens.PackedColor.hex(0x0f0a0cu32),
+        overlay: ui.tokens.PackedColor.hex(0x0c0809u32),
+        selected: ui.tokens.PackedColor.hex(0x2a090eu32),
+        text: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xddd4d6u32), attributes: 0u16 },
+        title: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xc92a38u32), attributes: ui.tokens.ATTR_BOLD },
+        quiet: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0x8c7a7eu32), attributes: 0u16 },
+        faint: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0x57484cu32), attributes: 0u16 },
+        accent: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xa41623u32), attributes: 0u16 },
+        link: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xc92a38u32), attributes: 0u16 },
+        ok: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xa41623u32), attributes: 0u16 },
+        warn: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xd44d56u32), attributes: 0u16 },
+        danger: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xb81424u32), attributes: 0u16 },
+        border: ui.tokens.PackedColor.hex(0x2e1116u32),
+        border_focus: ui.tokens.PackedColor.hex(0xa41623u32),
         depth: std.sys.ColorDepth.Truecolor,
         mode: ui.tokens.Theme.Dark,
     }
@@ -1642,7 +1642,7 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                 InputMode.ConfirmOpen => "  OPEN  ",
                 InputMode.ExportMenu => " EXPORT ",
             }
-            v.text(mode_txt, tui.TextOptions { foreground: th.base, background: th.accent.foreground, bold: true })
+            v.text(mode_txt, tui.TextOptions { foreground: th.text.foreground, background: th.accent.foreground, bold: true })
             let shape_word = if state.doc.shapes.len() == 1u64 { "shape" } else { "shapes" }
             v.text("  ${tool_name(state.tool)}  ·  ${state.cursor_x}, ${state.cursor_y}  ·  ${state.doc.shapes.len()} $shape_word", tui.TextOptions { foreground: th.quiet.foreground })
             v.spacer(tui.Sizing.Fill, tui.Sizing.fixed(1u16))
@@ -1949,11 +1949,11 @@ pub fn paint_board(state: AppState, d: tui.engine.Decl, l: tui.engine.Laid, mut 
         let ax = area.x.to_u64()
         let ay = area.y.to_u64()
 
-        let bg = terminal.Color.Rgb { r: 10u8, g: 8u8, b: 9u8 }
-        let fg = terminal.Color.Rgb { r: 234u8, g: 227u8, b: 229u8 }
-        let grid_fg = terminal.Color.Rgb { r: 46u8, g: 26u8, b: 30u8 }
-        let accent = terminal.Color.Rgb { r: 230u8, g: 57u8, b: 70u8 }
-        let cursor_fg = terminal.Color.Rgb { r: 255u8, g: 82u8, b: 96u8 }
+        let bg = terminal.Color.Rgb { r: 7u8, g: 5u8, b: 6u8 }
+        let fg = terminal.Color.Rgb { r: 221u8, g: 212u8, b: 214u8 }
+        let grid_fg = terminal.Color.Rgb { r: 38u8, g: 17u8, b: 21u8 }
+        let accent = terminal.Color.Rgb { r: 164u8, g: 22u8, b: 35u8 }
+        let cursor_fg = terminal.Color.Rgb { r: 201u8, g: 42u8, b: 56u8 }
 
         // Clear board & optional dot grid
         let blank_st = terminal.Style { fg, bg, attr: terminal.ATTR_NONE }
