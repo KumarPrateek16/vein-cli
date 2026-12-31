@@ -86,6 +86,7 @@ pub struct AppState {
     pub welcome_idx: u64 = 0u64,
     pub profile_idx: u64 = 0u64,
     pub settings_idx: u64 = 0u64,
+    pub quit_idx: u64 = 0u64,
     pub rebinding: Option<u64> = .None,
     pub config: VeinConfig = VeinConfig.defaults(),
     pub config_path: str = "vein.config.json",
@@ -516,7 +517,7 @@ priv fn handle_browser_key(mut state: AppState, code: u32) needs { std.sys.Fs } 
         state.status = "Closed folder browser"
         return
     }
-    if code == terminal.KEY_BACKSPACE {
+    if code == terminal.KEY_BACKSPACE || code == terminal.KEY_LEFT || code == 0x68u32 {
         let up = parent_dir(state.browse_dir)
         open_folder_browser(mut state, up)
         return
@@ -533,7 +534,7 @@ priv fn handle_browser_key(mut state: AppState, code: u32) needs { std.sys.Fs } 
         }
         return
     }
-    if code == terminal.KEY_ENTER || code == 0x20u32 {
+    if code == terminal.KEY_ENTER || code == 0x20u32 || code == terminal.KEY_RIGHT || code == 0x6cu32 {
         activate_browser_entry(mut state, state.browser_idx)
         return
     }
@@ -705,6 +706,7 @@ priv fn handle_normal_key(mut state: AppState, code: u32, mods: u8) needs { std.
     if key_matches(code, kb.quit) {
         if state.config.settings.confirm_quit {
             state.mode = InputMode.ConfirmQuit
+            state.quit_idx = 0u64
             state.status = if state.doc.dirty { "Unsaved changes — quit? (y/n/s)" } else { "Quit vein? (y/n)" }
         } else {
             state.quit = true
@@ -1030,11 +1032,11 @@ priv fn handle_welcome_key(mut state: AppState, code: u32, mods: u8) needs { std
         state.status = "Canvas ready — press 1-7 or ? for help"
         return
     }
-    if code == terminal.KEY_DOWN || code == 0x6au32 {
+    if code == terminal.KEY_DOWN || code == terminal.KEY_RIGHT || code == 0x6au32 || code == 0x6cu32 {
         state.welcome_idx = (state.welcome_idx + 1u64) % 5u64
         return
     }
-    if code == terminal.KEY_UP || code == 0x6bu32 {
+    if code == terminal.KEY_UP || code == terminal.KEY_LEFT || code == 0x6bu32 || code == 0x68u32 {
         state.welcome_idx = if state.welcome_idx == 0u64 { 4u64 } else { state.welcome_idx - 1u64 }
         return
     }
@@ -1069,6 +1071,7 @@ priv fn handle_welcome_key(mut state: AppState, code: u32, mods: u8) needs { std
     if code == 0x71u32 { // q
         if state.config.settings.confirm_quit {
             state.mode = InputMode.ConfirmQuit
+            state.quit_idx = 0u64
             state.status = "Quit vein? (y/n)"
         } else {
             state.quit = true
@@ -1139,12 +1142,16 @@ priv fn handle_settings_key(mut state: AppState, code: u32, mods: u8) needs { st
         state.status = "Saved settings"
         return
     }
+    if (code == terminal.KEY_LEFT || code == terminal.KEY_RIGHT || code == 0x68u32 || code == 0x6cu32) && state.settings_idx < 3u64 {
+        activate_settings_item(mut state, state.settings_idx)
+        return
+    }
     let total = settings_total_rows()
-    if code == terminal.KEY_DOWN || code == 0x6au32 {
+    if code == terminal.KEY_DOWN || code == terminal.KEY_RIGHT || code == 0x6au32 || code == 0x6cu32 {
         state.settings_idx = (state.settings_idx + 1u64) % total
         return
     }
-    if code == terminal.KEY_UP || code == 0x6bu32 {
+    if code == terminal.KEY_UP || code == terminal.KEY_LEFT || code == 0x6bu32 || code == 0x68u32 {
         state.settings_idx = if state.settings_idx == 0u64 { total - 1u64 } else { state.settings_idx - 1u64 }
         return
     }
@@ -1175,11 +1182,11 @@ priv fn handle_profiles_key(mut state: AppState, code: u32) needs { std.sys.Fs }
         }
         return
     }
-    if code == terminal.KEY_DOWN || code == 0x6au32 || code == 0x70u32 {
+    if code == terminal.KEY_DOWN || code == terminal.KEY_RIGHT || code == 0x6au32 || code == 0x6cu32 || code == 0x70u32 {
         state.profile_idx = (state.profile_idx + 1u64) % total
         return
     }
-    if code == terminal.KEY_UP || code == 0x6bu32 {
+    if code == terminal.KEY_UP || code == terminal.KEY_LEFT || code == 0x6bu32 || code == 0x68u32 {
         state.profile_idx = if state.profile_idx == 0u64 { total - 1u64 } else { state.profile_idx - 1u64 }
         return
     }
@@ -1199,11 +1206,31 @@ priv fn handle_profiles_key(mut state: AppState, code: u32) needs { std.sys.Fs }
 }
 
 priv fn handle_confirm_quit_key(mut state: AppState, code: u32, mods: u8) needs { std.sys.Fs } {
+    let total = if state.doc.dirty { 3u64 } else { 2u64 }
     if (mods & terminal.MOD_CTRL) != 0u8 && code == 0x63u32 {
         state.quit = true
         return
     }
-    if code == 0x79u32 || code == 0x59u32 || code == terminal.KEY_ENTER {
+    if code == terminal.KEY_DOWN || code == terminal.KEY_RIGHT || code == 0x6au32 || code == 0x6cu32 {
+        state.quit_idx = (state.quit_idx + 1u64) % total
+        return
+    }
+    if code == terminal.KEY_UP || code == terminal.KEY_LEFT || code == 0x6bu32 || code == 0x68u32 {
+        state.quit_idx = if state.quit_idx == 0u64 { total - 1u64 } else { state.quit_idx - 1u64 }
+        return
+    }
+    if code == terminal.KEY_ENTER || code == 0x20u32 {
+        if state.quit_idx == 0u64 {
+            state.quit = true
+        } else if state.doc.dirty && state.quit_idx == 1u64 {
+            apply_msg(mut state, AppMsg.SaveAndQuit)
+        } else {
+            state.mode = InputMode.Normal
+            state.status = "Exit cancelled"
+        }
+        return
+    }
+    if code == 0x79u32 || code == 0x59u32 {
         state.quit = true
         return
     }
@@ -1546,12 +1573,14 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                     v.text("Exit vein?", tui.TextOptions { foreground: th.text.foreground })
                 }
                 v.text("", tui.TextOptions {})
-                menu_row(mut v, "q-yes", "Yes, quit", "y", true, th.title.foreground, th.faint.foreground, AppMsg.ConfirmQuitYes)
+                menu_row(mut v, "q-yes", "Yes, quit", "y", state.quit_idx == 0u64, th.title.foreground, th.faint.foreground, AppMsg.ConfirmQuitYes)
                 if state.doc.dirty {
-                    menu_row(mut v, "q-save", "Save & quit", "s", false, th.text.foreground, th.faint.foreground, AppMsg.SaveAndQuit)
+                    menu_row(mut v, "q-save", "Save & quit", "s", state.quit_idx == 1u64, th.text.foreground, th.faint.foreground, AppMsg.SaveAndQuit)
+                    menu_row(mut v, "q-no", "No, stay", "n", state.quit_idx == 2u64, th.text.foreground, th.faint.foreground, AppMsg.ConfirmQuitNo)
+                } else {
+                    menu_row(mut v, "q-no", "No, stay", "n", state.quit_idx == 1u64, th.text.foreground, th.faint.foreground, AppMsg.ConfirmQuitNo)
                 }
-                menu_row(mut v, "q-no", "No, stay", "n", false, th.text.foreground, th.faint.foreground, AppMsg.ConfirmQuitNo)
-                modal_footer(mut v, if state.doc.dirty { "y quit  ·  s save & quit  ·  n/Esc stay" } else { "y/↵ quit  ·  n/Esc stay" })
+                modal_footer(mut v, if state.doc.dirty { "↑↓←→ move · ↵ pick · y/s/n" } else { "↑↓←→ move · ↵ pick · y/n" })
             }
         },
         InputMode.EditText => {
@@ -2074,5 +2103,23 @@ test "q opens quit confirmation modal and n cancels" {
         handle_event(mut state, terminal.Event.Key { code: 0x71u32, mods: 0u8, kind: terminal.KEY_PRESS })
         handle_event(mut state, terminal.Event.Key { code: 0x79u32, mods: 0u8, kind: terminal.KEY_PRESS })
         assert state.quit
+    }
+}
+
+test "menus navigate with up down left right arrow keys" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let doc = Document.new()
+        let state = AppState.new(move doc, "nav.vein.json")
+        state.mode = InputMode.Welcome
+        handle_event(mut state, terminal.Event.Key { code: terminal.KEY_RIGHT, mods: 0u8, kind: terminal.KEY_PRESS })
+        assert state.welcome_idx == 1u64
+        handle_event(mut state, terminal.Event.Key { code: terminal.KEY_LEFT, mods: 0u8, kind: terminal.KEY_PRESS })
+        assert state.welcome_idx == 0u64
+        state.mode = InputMode.ConfirmQuit
+        state.quit_idx = 0u64
+        handle_event(mut state, terminal.Event.Key { code: terminal.KEY_RIGHT, mods: 0u8, kind: terminal.KEY_PRESS })
+        assert state.quit_idx == 1u64
+        handle_event(mut state, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS })
+        assert state.mode is InputMode.Normal && !state.quit
     }
 }
