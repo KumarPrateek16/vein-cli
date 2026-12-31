@@ -102,28 +102,43 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     }
 
     let doc = Document.new()
-    let path = "diagram.vein.json"
+    let path = "untitled.vein.json"
+    let has_file = false
+    let open_dir: Option<str> = .None
     if args.len() > 0u64 {
-        path = args[0u64].clone()
-        try {
-            let raw = std.sys.Fs.read_text(path)?
-            doc = load_json(raw)?
-        } catch {
-            std.sys.IoError { .. } => {
-                // Starting with a new diagram bound to this filename is convenient.
-            },
-            std.json.Bad { .. } => {
-                std.sys.Stdio.eprintln("vein: invalid JSON in '$path'")
-                return 1u8
-            },
-            std.Malformed { .. } => {
-                std.sys.Stdio.eprintln("vein: malformed diagram in '$path'")
-                return 1u8
-            },
+        let arg = args[0u64].clone()
+        if is_dir_path(arg) {
+            open_dir = .Some(arg)
+        } else {
+            path = arg.clone()
+            has_file = true
+            try {
+                let raw = std.sys.Fs.read_text(path)?
+                doc = load_json(raw)?
+            } catch {
+                std.sys.IoError { .. } => {
+                    // Starting with a new diagram bound to this filename is convenient.
+                },
+                std.json.Bad { .. } => {
+                    std.sys.Stdio.eprintln("vein: invalid JSON in '$path'")
+                    return 1u8
+                },
+                std.Malformed { .. } => {
+                    std.sys.Stdio.eprintln("vein: malformed diagram in '$path'")
+                    return 1u8
+                },
+            }
         }
     }
 
     let state = AppState.new(move doc, path)
+    state.has_file = has_file
+    if has_file {
+        state.browse_dir = parent_dir(path)
+    }
+    if open_dir is .Some(dir) {
+        open_folder_browser(mut state, dir)
+    }
     let code = provide { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
         run_tui(mut state)
     }
