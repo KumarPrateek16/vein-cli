@@ -101,7 +101,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         }
     }
 
+    let cfg_path = resolve_config_path()
+    let user_cfg = load_config(cfg_path)
     let doc = Document.new()
+    doc.grid_on = user_cfg.settings.grid_on_default
     let path = "untitled.vein.json"
     let has_file = false
     let open_dir: Option<str> = .None
@@ -132,15 +135,17 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     }
 
     let state = AppState.new(move doc, path)
+    state.config = move user_cfg
+    state.config_path = move cfg_path
     state.has_file = has_file
     if has_file {
         state.browse_dir = parent_dir(path)
     }
     if open_dir is .Some(dir) {
         open_folder_browser(mut state, dir)
-    } else if !has_file {
+    } else if !has_file && state.config.settings.show_welcome {
         state.mode = InputMode.Welcome
-        state.status = "Welcome — press n for new, o to open folder, or Esc to draw"
+        state.status = "Welcome — press n for new, o to open, , settings, or Esc to draw"
     }
     let code = provide { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
         run_tui(mut state)
