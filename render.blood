@@ -19,6 +19,7 @@ pub struct CellBuf {
     pub conn: Vec<u8>,
     pub round: Vec<bool>,
     pub braille: Vec<u8>,
+    pub solid: Vec<bool>,
 }
 
 pub fn CellBuf.new(w: u64, h: u64) -> CellBuf {
@@ -31,6 +32,7 @@ pub fn CellBuf.new(w: u64, h: u64) -> CellBuf {
         conn: Vec.filled<u8>(n, 0u8),
         round: Vec.filled<bool>(n, false),
         braille: Vec.filled<u8>(n, 0u8),
+        solid: Vec.filled<bool>(n, false),
     }
 }
 
@@ -49,6 +51,7 @@ pub fn CellBuf.put_raw(mut buf: CellBuf, x: i64, y: i64, ch: u32, color: u8) {
     buf.conn[idx] = 0u8
     buf.round[idx] = false
     buf.braille[idx] = 0u8
+    buf.solid[idx] = true
 }
 
 priv fn CellBuf.add_conn(mut buf: CellBuf, x: i64, y: i64, bits: u8, color: u8, rounded: bool, mode: Charset) {
@@ -60,6 +63,7 @@ priv fn CellBuf.add_conn(mut buf: CellBuf, x: i64, y: i64, bits: u8, color: u8, 
     buf.braille[idx] = 0u8
     buf.glyphs[idx] = glyph_for_conn(merged, is_round, mode)
     buf.colors[idx] = color
+    buf.solid[idx] = true
 }
 
 priv fn glyph_for_conn(mask: u8, rounded: bool, mode: Charset) -> u32 {
@@ -408,7 +412,7 @@ pub fn paint_cellbuf(buf: CellBuf, mut g: terminal.Grid, x0: u64, y0: u64, area_
         for col in 0u64..max_w {
             let idx = base + col
             let scalar = buf.glyphs[idx]
-            if scalar != 32u32 {
+            if scalar != 32u32 || buf.solid[idx] {
                 let c = palette_color(buf.colors[idx], fg)
                 let st = terminal.Style { fg: c, bg, attr: terminal.ATTR_NONE }
                 if std.text.Char.check(scalar) is .Some(ch) {
