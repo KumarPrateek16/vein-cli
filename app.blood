@@ -69,6 +69,7 @@ pub enum DragKind {
     DrawShape { sx: i64, sy: i64 },
     Marquee { sx: i64, sy: i64 },
     DrawStroke,
+    Erase { recorded: bool },
     MoveShape { last_x: i64, last_y: i64, recorded: bool },
     ResizeShape { handle: ResizeHandle, recorded: bool },
     PanCanvas { last_sx: i64, last_sy: i64 },
@@ -100,7 +101,7 @@ pub struct AppState {
     pub rebinding: Option<u64> = .None,
     pub config: VeinConfig = VeinConfig.defaults(),
     pub config_path: str = "vein.config.json",
-    pub status: str = "1-7 tools · p profile · ^N new · ^O open · ^S save · ? help",
+    pub status: str = "1-8 tools · p profile · ^N new · ^O open · ^S save · ? help",
     pub canvas_x: i64 = 0,
     pub canvas_y: i64 = 1,
     pub canvas_w: u64 = 80u64,
@@ -805,6 +806,7 @@ priv fn handle_normal_key(mut state: AppState, code: u32, mods: u8) needs { std.
     if key_matches(code, kb.line_tool) { apply_msg(mut state, AppMsg.PickTool { tool: Tool.Line }); return }
     if key_matches(code, kb.arrow_tool) { apply_msg(mut state, AppMsg.PickTool { tool: Tool.Arrow }); return }
     if key_matches(code, kb.pencil_tool) { apply_msg(mut state, AppMsg.PickTool { tool: Tool.Pencil }); return }
+    if key_matches(code, kb.eraser_tool) { apply_msg(mut state, AppMsg.PickTool { tool: Tool.Eraser }); return }
     if key_matches(code, kb.cycle_profile) { apply_msg(mut state, AppMsg.CycleProfile); return }
     if key_matches(code, kb.cycle_color) { apply_msg(mut state, AppMsg.CycleColor); return }
     if key_matches(code, kb.cycle_style) { apply_msg(mut state, AppMsg.CycleCharset); return }
@@ -912,6 +914,13 @@ priv fn handle_confirm_key(mut state: AppState) {
         Tool.Text => {
             commit_shape_between(mut state, state.cursor_x, state.cursor_y, state.cursor_x, state.cursor_y)
         },
+        Tool.Eraser => {
+            state.status = if state.doc.erase_at(state.cursor_x, state.cursor_y, true) {
+                "Erased shape — u to undo"
+            } else {
+                "Nothing to erase under cursor"
+            }
+        },
         Tool.Pencil => {
             let dot = Dot { x: state.cursor_x * 2i64, y: state.cursor_y * 4i64 }
             if state.active_stroke.len() == 0u64 {
@@ -964,7 +973,11 @@ priv fn handle_mouse(mut state: AppState, kind: u8, button: u8, col: u32, row: u
             if inside_canvas(state, col, row) {
                 state.cursor_x = dx
                 state.cursor_y = dy
-                if !(state.doc.hit_resize_corner(dx, dy) is ResizeHandle.None) {
+                if state.tool is Tool.Eraser {
+                    if state.doc.hit_test(dx, dy) is .Some(_) {
+                        state.status = "Click or drag to erase"
+                    }
+                } else if !(state.tool is Tool.Pencil) && !(state.doc.hit_resize_corner(dx, dy) is ResizeHandle.None) {
                     state.status = "Drag ◆ handle to resize"
                 } else if state.tool is Tool.Select && state.doc.hit_test(dx, dy) is .Some(_) {
                     state.status = "Drag to move · drag ◆ corner to resize"
@@ -979,8 +992,8 @@ priv fn handle_mouse(mut state: AppState, kind: u8, button: u8, col: u32, row: u
                 state.drag = DragKind.PanCanvas { last_sx: col.to_i64(), last_sy: row.to_i64() }
                 return
             }
-            // Allow grabbing resize handles directly in any non-Pencil tool.
-            if !(state.tool is Tool.Pencil) {
+            // Allow grabbing resize handles directly in any non-Pencil/non-Eraser tool.
+            if !(state.tool is Tool.Pencil) && !(state.tool is Tool.Eraser) {
                 let rh = state.doc.hit_resize_corner(dx, dy)
                 if !(rh is ResizeHandle.None) {
                     state.drag = DragKind.ResizeShape { handle: rh, recorded: false }
@@ -1010,6 +1023,11 @@ priv fn handle_mouse(mut state: AppState, kind: u8, button: u8, col: u32, row: u
                     state.active_stroke.clear()
                     state.active_stroke.push(mouse_to_dot(state, col, row, sub_x, sub_y))
                     state.drag = DragKind.DrawStroke
+                },
+                Tool.Eraser => {
+                    let erased = state.doc.erase_at(dx, dy, true)
+                    state.drag = DragKind.Erase { recorded: erased }
+                    state.status = if erased { "Erasing — drag to erase more" } else { "Eraser — drag over shapes to erase" }
                 },
                 _ => {
                     state.drag = DragKind.DrawShape { sx: dx, sy: dy }
@@ -1041,6 +1059,12 @@ priv fn handle_mouse(mut state: AppState, kind: u8, button: u8, col: u32, row: u
                 },
                 DragKind.DrawStroke => {
                     state.active_stroke.push(mouse_to_dot(state, col, row, sub_x, sub_y))
+                },
+                DragKind.Erase { recorded } => {
+                    if state.doc.erase_at(dx, dy, !recorded) {
+                        state.drag = DragKind.Erase { recorded: true }
+                        state.status = "Erasing — release to finish"
+                    }
                 },
                 _ => {},
             }
@@ -1074,6 +1098,9 @@ priv fn handle_mouse(mut state: AppState, kind: u8, button: u8, col: u32, row: u
                 },
                 DragKind.ResizeShape { handle: _, recorded } => {
                     if recorded { state.status = "Resized shape" }
+                },
+                DragKind.Erase { recorded } => {
+                    if recorded { state.status = "Erased shape(s) — u to undo" }
                 },
                 _ => {},
             }
@@ -1113,7 +1140,7 @@ priv fn handle_welcome_key(mut state: AppState, code: u32, mods: u8) needs { std
     }
     if code == terminal.KEY_ESCAPE {
         state.mode = InputMode.Normal
-        state.status = "Canvas ready — press 1-7 or ? for help"
+        state.status = "Canvas ready — press 1-8 or ? for help"
         return
     }
     if code == terminal.KEY_DOWN || code == terminal.KEY_RIGHT || code == 0x6au32 || code == 0x6cu32 {
@@ -1567,12 +1594,16 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
             draw_toolbar_btn(mut v, state, "5 Line", Tool.Line)
             draw_toolbar_btn(mut v, state, "6 Arrow", Tool.Arrow)
             draw_toolbar_btn(mut v, state, "7 Pencil", Tool.Pencil)
+            draw_toolbar_btn(mut v, state, "8 Eraser", Tool.Eraser)
             v.spacer(tui.Sizing.Fill, tui.Sizing.fixed(1u16))
-            draw_header_action(mut v, "btn-color", "Color:${color_name(state.doc.color)}", AppMsg.CycleColor, th.text.foreground, th.base, false)
-            draw_header_action(mut v, "btn-style", "Style:${charset_name(state.doc.charset)}", AppMsg.CycleCharset, th.text.foreground, th.base, false)
             if state.doc.selection_count() > 0u64 {
                 draw_header_action(mut v, "btn-back", "↓Back", AppMsg.SendToBack, th.title.foreground, th.selected, false)
                 draw_header_action(mut v, "btn-front", "↑Front", AppMsg.BringToFront, th.title.foreground, th.selected, false)
+                draw_header_action(mut v, "btn-color", color_name(state.doc.color), AppMsg.CycleColor, th.text.foreground, th.base, false)
+                draw_header_action(mut v, "btn-style", charset_name(state.doc.charset), AppMsg.CycleCharset, th.text.foreground, th.base, false)
+            } else {
+                draw_header_action(mut v, "btn-color", "Color:${color_name(state.doc.color)}", AppMsg.CycleColor, th.text.foreground, th.base, false)
+                draw_header_action(mut v, "btn-style", "Style:${charset_name(state.doc.charset)}", AppMsg.CycleCharset, th.text.foreground, th.base, false)
             }
             let grid_lbl = if state.doc.grid_on { "Grid:on" } else { "Grid:off" }
             draw_header_action(mut v, "btn-grid", grid_lbl, AppMsg.ToggleGrid, th.quiet.foreground, th.base, false)
@@ -1629,6 +1660,7 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                 InputMode.Normal => match state.tool {
                     Tool.Select => "Space/Drag Select/Move · {/} Back/Front · i Label · d Del · x Export · 0 Center · ? Help · q Quit",
                     Tool.Pencil => "Drag Draw · u/r Undo/Redo · c Color · x Export · 0 Center · ^S Save · ^O Open · ? Help · q Quit",
+                    Tool.Eraser => "Space/Drag Erase · u/r Undo/Redo · 0 Center · x Export · ^S Save · ^O Open · ? Help · q Quit",
                     _ => "Space/Drag Draw · i Label · d Del · u/r Undo/Redo · p Profile · x Export · ^S Save · ? Help · q Quit",
                 },
                 InputMode.EditText | InputMode.Prompt { kind: _ } => "Type text · Backspace erase · ↵ Confirm · Esc Cancel",
@@ -1877,7 +1909,7 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
         },
         InputMode.Help => {
             v.overlay("help-modal", tui.Overlay {
-                width: .Fixed { cells: 70u16 },
+                width: .Fixed { cells: 78u16 },
                 height: .Hug,
                 background: th.overlay,
                 border: .Rounded,
@@ -1887,7 +1919,7 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                 anchor: .Center,
             }) { mut v =>
                 modal_header(mut v, "◆  Keybinds", "s to customize")
-                v.text("  1-7         Select, Box, Diamond, Text, Line, Arrow, Pencil", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  1-8         Select, Box, Diamond, Text, Line, Arrow, Pencil, Eraser", tui.TextOptions { foreground: th.text.foreground })
                 v.text("  Mouse       Drag to draw/move, drag ◆ to resize, wheel pan", tui.TextOptions { foreground: th.text.foreground })
                 v.text("  hjkl / ←↓   Move cursor (Shift or HJKL moves selection)", tui.TextOptions { foreground: th.text.foreground })
                 v.text("  + / -       Resize width (Alt+Arrows resizes W/H)", tui.TextOptions { foreground: th.text.foreground })
@@ -2071,12 +2103,13 @@ pub fn paint_board(state: AppState, d: tui.engine.Decl, l: tui.engine.Laid, mut 
             }
         }
 
-        // Crosshair cursor cell for keyboard-first drawing
+        // Crosshair cursor cell (crimson × when using Eraser)
         let cx = state.cursor_x - ox
         let cy = state.cursor_y - oy
         if cx >= 0 && cy >= 0 && cx < aw.to_i64() && cy < ah.to_i64() {
             let cst = terminal.Style { fg: cursor_fg, bg, attr: terminal.ATTR_REVERSE }
-            terminal.put_char(mut g, ax + cx.to_u64(), ay + cy.to_u64(), std.text.Char(0x2bu32), cst)
+            let cur_ch = if state.tool is Tool.Eraser { std.text.Char(0x00d7u32) } else { std.text.Char(0x2bu32) }
+            terminal.put_char(mut g, ax + cx.to_u64(), ay + cy.to_u64(), cur_ch, cst)
         }
     }
 }
@@ -2184,7 +2217,7 @@ test "headless tui frame renders toolbar canvas and box" {
     let _ = rt.render_with_canvas(0u64, { mut v => draw_app(state, mut v) }, { d, l, mut g => paint_board(state, d, l, mut g) })
     let text = rt.capture_text()
     assert text.contains("+  New") && text.contains("▤  Open") && text.contains("↓  Save")
-    assert text.contains("1 Select") && text.contains("2 Box") && text.contains("7 Pencil")
+    assert text.contains("1 Select") && text.contains("2 Box") && text.contains("7 Pencil") && text.contains("8 Eraser")
     assert text.contains("──────────") && text.contains("vein") && text.contains("NORMAL")
     assert text.contains("demo.vein.json ●")
     assert !text.contains("vein·")
@@ -2306,8 +2339,8 @@ test "settings modal toggles confirm_quit and rebinds quit key persistently" {
         // Toggle confirm_quit off (row 0)
         handle_event(mut state, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS })
         assert !state.config.settings.confirm_quit
-        // Rebind Help (idx 4 + 24 = 28) to 'H' (0x48)
-        state.settings_idx = 4u64 + 24u64
+        // Rebind Help (idx 4 + 25 = 29) to 'H' (0x48)
+        state.settings_idx = 4u64 + 25u64
         handle_event(mut state, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS })
         handle_event(mut state, terminal.Event.Key { code: 0x48u32, mods: 0u8, kind: terminal.KEY_PRESS })
         assert state.config.keybinds.help == "H"
@@ -2426,5 +2459,41 @@ test "space starts drawing instead of triggering header new button" {
         handle_event(mut state, space_ev)
         assert state.mode is InputMode.Normal
         assert state.kb_anchor is .Some((6, 4))
+    }
+}
+
+test "eraser tool drag erases multiple shapes with single undo" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let doc = Document.new()
+        let _ = doc.add_shape(ShapeKind.Rect { x: 2, y: 2, w: 6, h: 3, label: "A", charset: Charset.Rounded })
+        let _ = doc.add_shape(ShapeKind.Rect { x: 12, y: 2, w: 6, h: 3, label: "B", charset: Charset.Rounded })
+        let _ = doc.add_shape(ShapeKind.Rect { x: 30, y: 2, w: 6, h: 3, label: "C", charset: Charset.Rounded })
+        let state = AppState.new(move doc, "erase.vein.json")
+        let caps = terminal.caps_for("xterm-256color", "truecolor", .None, .None)
+        let rt = tui.Runtime.new<AppMsg>(120u16, 24u16, ui.tokens.Theme.Dark, caps, tui.RunConfig {})
+        rt.set_theme(vein_theme())
+        let _ = rt.render_with_canvas(0u64, { mut v => draw_app(state, mut v) }, { d, l, mut g => paint_board(state, d, l, mut g) })
+        sync_canvas_metrics(mut state, rt)
+        let ox = state.canvas_x.to_u32()
+        let oy = state.canvas_y.to_u32()
+        // Switch to Eraser with key '8'
+        handle_event(mut state, terminal.Event.Key { code: 0x38u32, mods: 0u8, kind: terminal.KEY_PRESS })
+        assert state.tool == Tool.Eraser
+        let _ = rt.render_with_canvas(0u64, { mut v => draw_app(state, mut v) }, { d, l, mut g => paint_board(state, d, l, mut g) })
+        assert rt.capture_text().contains("Space/Drag Erase")
+        // Drag from empty (0,0) across A (4,3) and B (14,3)
+        handle_event(mut state, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: ox + 0u32, row: oy + 0u32, mods: 0u8 })
+        handle_event(mut state, terminal.Event.Mouse { kind: terminal.MOUSE_DRAG, button: 0u8, col: ox + 4u32, row: oy + 3u32, mods: 0u8 })
+        handle_event(mut state, terminal.Event.Mouse { kind: terminal.MOUSE_DRAG, button: 0u8, col: ox + 14u32, row: oy + 3u32, mods: 0u8 })
+        handle_event(mut state, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: ox + 14u32, row: oy + 3u32, mods: 0u8 })
+        assert state.doc.shapes.len() == 1u64
+        // Single undo restores both erased shapes
+        assert state.doc.undo()
+        assert state.doc.shapes.len() == 3u64
+        // Keyboard erase with Space over C
+        state.cursor_x = 32
+        state.cursor_y = 3
+        handle_event(mut state, terminal.Event.Key { code: 0x20u32, mods: 0u8, kind: terminal.KEY_PRESS })
+        assert state.doc.shapes.len() == 2u64
     }
 }

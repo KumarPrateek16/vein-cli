@@ -17,6 +17,7 @@ pub enum Tool {
     Line,
     Arrow,
     Pencil,
+    Eraser,
 }
 
 @derive(std.Eq, std.Show, Copy)
@@ -157,6 +158,7 @@ pub fn tool_name(t: Tool) -> str {
         Tool.Line => "Line",
         Tool.Arrow => "Arrow",
         Tool.Pencil => "Pencil",
+        Tool.Eraser => "Eraser",
     }
 }
 
@@ -169,6 +171,7 @@ pub fn tool_short(t: Tool) -> str {
         Tool.Line => "Lin",
         Tool.Arrow => "Arr",
         Tool.Pencil => "Pen",
+        Tool.Eraser => "Era",
     }
 }
 
@@ -749,6 +752,16 @@ pub fn Document.delete_selected(mut doc: Document) -> bool {
     removed
 }
 
+pub fn Document.erase_at(mut doc: Document, px: i64, py: i64, record_undo: bool) -> bool {
+    let .Some(id) = doc.hit_test(px, py) else { return false }
+    let .Some(idx) = doc.find_index(id) else { return false }
+    if record_undo { doc.push_undo() }
+    let _ = try doc.shapes.remove(idx)
+    doc.ensure_valid_selection()
+    doc.dirty = true
+    true
+}
+
 pub fn Document.duplicate_selected(mut doc: Document) -> bool {
     if doc.selection_count() == 0u64 { return false }
     doc.push_undo()
@@ -977,4 +990,19 @@ test "area marquee selection group move delete and z-order extremes" {
     let _ = doc.select_in_bounds(Bounds { x: 4, y: 3, w: 16, h: 6 })
     assert doc.delete_selected()
     assert doc.shapes.len() == 1u64 && doc.shapes[0].id == c
+}
+
+test "erase_at removes topmost shape and restores on undo" {
+    let doc = Document.new()
+    let a = doc.add_shape(ShapeKind.Rect { x: 2, y: 2, w: 8, h: 4, label: "A", charset: Charset.Rounded })
+    let b = doc.add_shape(ShapeKind.Rect { x: 4, y: 3, w: 8, h: 4, label: "B", charset: Charset.Rounded })
+    assert !doc.erase_at(0, 0, true)
+    assert doc.shapes.len() == 2u64
+    // Overlapping point removes top-most shape (b) first
+    assert doc.erase_at(6, 4, true)
+    assert doc.shapes.len() == 1u64 && doc.shapes[0].id == a
+    assert doc.selected == .None
+    // Undo restores b
+    assert doc.undo()
+    assert doc.shapes.len() == 2u64 && doc.shapes[1].id == b
 }
