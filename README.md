@@ -25,7 +25,7 @@ Sketch architecture diagrams, flowcharts, and freehand Braille notes straight in
 Install `vein` with one command (requires `git`, `curl`, and `clang` 16+; installs Blood automatically if missing):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/KumarPrateek16/vein/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/KumarPrateek16/vein-cli/main/install.sh | sh
 ```
 
 Then run `vein` from any terminal:
@@ -64,8 +64,8 @@ vein
 ## Build from Source
 
 ```sh
-git clone https://github.com/KumarPrateek16/vein.git
-cd vein
+git clone https://github.com/KumarPrateek16/vein-cli.git
+cd vein-cli
 blood check
 blood test
 blood build

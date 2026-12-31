@@ -2,13 +2,13 @@
 # One-line installer for vein (Excalidraw-like ASCII/Unicode diagramming TUI in Blood).
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/KumarPrateek16/vein/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/KumarPrateek16/vein-cli/main/install.sh | sh
 #
 # Installs the compiled `vein` binary into $VEIN_BIN_DIR (default: $HOME/.local/bin)
 # from source cloned into $VEIN_SRC_DIR (default: $HOME/.local/share/vein).
 set -eu
 
-REPO_URL="${VEIN_REPO_URL:-https://github.com/KumarPrateek16/vein.git}"
+REPO_URL="${VEIN_REPO_URL:-https://github.com/KumarPrateek16/vein-cli.git}"
 SRC_DIR="${VEIN_SRC_DIR:-$HOME/.local/share/vein}"
 BIN_DIR="${VEIN_BIN_DIR:-$HOME/.local/bin}"
 
