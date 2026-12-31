@@ -55,6 +55,7 @@ Headless export (great for docs/CI):
 ./vein export examples/architecture.vein.json --format rounded
 ./vein export examples/architecture.vein.json --format ascii
 ./vein export examples/architecture.vein.json --format svg -o architecture.svg
+./vein export examples/architecture.vein.json --format webp -o architecture.webp
 ```
 
 ## Controls
@@ -79,7 +80,8 @@ Headless export (great for docs/CI):
 | `u` / `Ctrl+Z` | Undo |
 | `r` / `Ctrl+Y` | Redo |
 | `y` / `Y` | Copy Unicode / ASCII diagram to clipboard (OSC 52) |
-| `e` / `E` / `S` | Export Unicode / ASCII / SVG to a file |
+| `e` / `E` / `S` / `w` | Export Unicode / ASCII / SVG / WebP to a file |
+| `+` / `-` or `Alt+Arrows` | Resize selected shape width / height |
 | `?` | Toggle help overlay |
 | `Esc` | Cancel action / deselect / close modal |
 | `q` / `Ctrl+C` | Quit |
