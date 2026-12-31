@@ -162,7 +162,7 @@ pub fn export_svg(doc: Document) -> str {
         out.push_str("\"/>\n    </marker>\n")
     }
     out.push_str("  </defs>\n")
-    out.push_str("  <rect width=\"100%\" height=\"100%\" fill=\"#111318\" rx=\"8\"/>\n")
+    out.push_str("  <rect width=\"100%\" height=\"100%\" fill=\"#0a0809\" rx=\"8\"/>\n")
 
     for s in doc.shapes {
         let col = svg_color(s.color)
@@ -183,7 +183,7 @@ pub fn export_svg(doc: Document) -> str {
                 out.push_i64(ph)
                 out.push_str("\" rx=\"")
                 out.push_i64(rx)
-                out.push_str("\" fill=\"#181b22\" stroke=\"")
+                out.push_str("\" fill=\"#130e10\" stroke=\"")
                 out.push_str(col)
                 out.push_str("\" stroke-width=\"2\"/>\n")
                 push_svg_multiline_text(mut out, px + pw / 2i64, py + ph / 2i64, label, col, "middle")
@@ -200,7 +200,7 @@ pub fn export_svg(doc: Document) -> str {
                 out.push_i64(px + pw); out.push_byte(44u8); out.push_i64(cy); out.push_byte(32u8)
                 out.push_i64(cx); out.push_byte(44u8); out.push_i64(py + ph); out.push_byte(32u8)
                 out.push_i64(px); out.push_byte(44u8); out.push_i64(cy)
-                out.push_str("\" fill=\"#181b22\" stroke=\"")
+                out.push_str("\" fill=\"#130e10\" stroke=\"")
                 out.push_str(col)
                 out.push_str("\" stroke-width=\"2\"/>\n")
                 push_svg_multiline_text(mut out, cx, cy, label, col, "middle")
@@ -368,6 +368,72 @@ pub fn save_document_atomic(path: str, mut doc: Document) needs { std.sys.Fs } f
     let json = save_json(doc)
     write_file_atomic(path, json)?
     doc.dirty = false
+}
+
+priv fn run_cmd_ok(cmd: std.sys.Command) -> bool needs { std.sys.Process } {
+    try {
+        let _ = std.sys.Process.run(cmd)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+        std.sys.Nonzero { .. } => false,
+    }
+}
+
+pub fn export_webp_file(doc: Document, out_path: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+    let svg = export_svg(doc)
+    let tmp_svg = "$out_path.vein.tmp.svg"
+    let tmp_png = "$out_path.vein.tmp.png"
+    defer {
+        let _ = try std.sys.Fs.remove(tmp_svg)
+        let _ = try std.sys.Fs.remove(tmp_png)
+    }
+    match try write_file_atomic(tmp_svg, svg) {
+        .Ok(_) => {},
+        .Err(_) => return .Err("failed to write temporary SVG"),
+    }
+
+    // Prefer rsvg-convert -> PNG -> magick WebP for sharp monospace typography.
+    let rsvg = std.sys.command("rsvg-convert")
+    rsvg.args.push("-z")
+    rsvg.args.push("2")
+    rsvg.args.push("-o")
+    rsvg.args.push(tmp_png.clone())
+    rsvg.args.push(tmp_svg.clone())
+    if run_cmd_ok(rsvg) {
+        let mag = std.sys.command("magick")
+        mag.args.push(tmp_png.clone())
+        mag.args.push("-quality")
+        mag.args.push("82")
+        mag.args.push(out_path.clone())
+        if run_cmd_ok(mag) {
+            return .Ok(())
+        }
+        let ff = std.sys.command("ffmpeg")
+        ff.args.push("-y")
+        ff.args.push("-i")
+        ff.args.push(tmp_png.clone())
+        ff.args.push("-q:v")
+        ff.args.push("82")
+        ff.args.push(out_path.clone())
+        if run_cmd_ok(ff) {
+            return .Ok(())
+        }
+    }
+
+    // Fallback: direct SVG -> WebP via ImageMagick.
+    let direct = std.sys.command("magick")
+    direct.args.push("-background")
+    direct.args.push("#0a0809")
+    direct.args.push(tmp_svg.clone())
+    direct.args.push("-quality")
+    direct.args.push("82")
+    direct.args.push(out_path.clone())
+    if run_cmd_ok(direct) {
+        return .Ok(())
+    }
+
+    .Err("WebP export requires ImageMagick (magick) or rsvg-convert + ffmpeg")
 }
 
 pub fn clipboard_seq(text: str) -> str {

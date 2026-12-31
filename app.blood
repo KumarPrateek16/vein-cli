@@ -38,6 +38,7 @@ pub enum PromptKind {
     ExportUnicode,
     ExportAscii,
     ExportSvg,
+    ExportWebp,
 }
 
 @derive(std.Eq, std.Show, Copy)
@@ -135,6 +136,7 @@ priv fn prompt_title(kind: PromptKind) -> str {
         PromptKind.ExportUnicode => "Export Unicode text path",
         PromptKind.ExportAscii => "Export ASCII path",
         PromptKind.ExportSvg => "Export SVG path",
+        PromptKind.ExportWebp => "Export WebP path",
     }
 }
 
@@ -160,6 +162,7 @@ priv fn default_path_for(state: AppState, kind: PromptKind) -> str {
         PromptKind.ExportUnicode => "diagram.txt",
         PromptKind.ExportAscii => "diagram.ascii.txt",
         PromptKind.ExportSvg => "diagram.svg",
+        PromptKind.ExportWebp => "diagram.webp",
     }
 }
 
@@ -426,7 +429,7 @@ pub fn apply_msg(mut state: AppState, msg: AppMsg) needs { std.sys.Fs } {
     }
 }
 
-priv fn execute_prompt(mut state: AppState, kind: PromptKind) needs { std.sys.Fs } {
+priv fn execute_prompt(mut state: AppState, kind: PromptKind) needs { std.sys.Fs, std.sys.Process } {
     let path = state.edit_buf.trim()
     state.mode = InputMode.Normal
     if path.is_empty() {
@@ -489,6 +492,12 @@ priv fn execute_prompt(mut state: AppState, kind: PromptKind) needs { std.sys.Fs
                 .Err(_) => state.status = "Export failed: cannot write '$path'",
             }
         },
+        PromptKind.ExportWebp => {
+            match export_webp_file(state.doc, path) {
+                .Ok(_) => state.status = "Exported WebP to $path",
+                .Err(msg) => state.status = "WebP export failed: $msg",
+            }
+        },
     }
 }
 
@@ -529,7 +538,7 @@ priv fn handle_browser_key(mut state: AppState, code: u32) needs { std.sys.Fs } 
     }
 }
 
-priv fn handle_text_input_key(mut state: AppState, code: u32, mods: u8) needs { std.sys.Fs } {
+priv fn handle_text_input_key(mut state: AppState, code: u32, mods: u8) needs { std.sys.Fs, std.sys.Process } {
     if code == terminal.KEY_ESCAPE {
         state.mode = InputMode.Normal
         state.status = "Cancelled"
@@ -713,6 +722,11 @@ priv fn handle_normal_key(mut state: AppState, code: u32, mods: u8) needs { std.
     if key_matches(code, kb.export_svg) {
         state.edit_buf = default_path_for(state, PromptKind.ExportSvg)
         state.mode = InputMode.Prompt { kind: PromptKind.ExportSvg }
+        return
+    }
+    if key_matches(code, kb.export_webp) {
+        state.edit_buf = default_path_for(state, PromptKind.ExportWebp)
+        state.mode = InputMode.Prompt { kind: PromptKind.ExportWebp }
         return
     }
     if key_matches(code, kb.export_unicode) {
@@ -1170,7 +1184,7 @@ priv fn handle_confirm_quit_key(mut state: AppState, code: u32, mods: u8) needs 
     }
 }
 
-pub fn handle_event(mut state: AppState, ev: terminal.Event) needs { std.sys.Fs } {
+pub fn handle_event(mut state: AppState, ev: terminal.Event) needs { std.sys.Fs, std.sys.Process } {
     match ev {
         terminal.Event.Key { code, mods, kind, key: _, us_key: _ } => {
             if kind == terminal.KEY_RELEASE { return }
@@ -1654,7 +1668,7 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                 v.text("g / o     Toggle dot grid / orthogonal arrows", tui.TextOptions { foreground: th.text.foreground })
                 v.text("u / ^Z    Undo    ·    r / ^Y   Redo", tui.TextOptions { foreground: th.text.foreground })
                 v.text("y / Y     Copy Unicode / ASCII to clipboard (OSC 52)", tui.TextOptions { foreground: th.text.foreground })
-                v.text("e / E / S Export Unicode / ASCII / SVG file", tui.TextOptions { foreground: th.text.foreground })
+                v.text("e / E / S / w  Export Unicode / ASCII / SVG / WebP file", tui.TextOptions { foreground: th.text.foreground })
                 v.text("^S / ^O   Save / open .vein.json", tui.TextOptions { foreground: th.text.foreground })
                 v.text("Esc / q   Close modal or deselect / quit", tui.TextOptions { foreground: th.quiet.foreground })
             }
@@ -1807,7 +1821,7 @@ priv fn sync_canvas_metrics(mut state: AppState, rt: tui.Runtime<AppMsg>) {
     }
 }
 
-pub fn run_tui(mut state: AppState) -> i32 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Fs } {
+pub fn run_tui(mut state: AppState) -> i32 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let caps = terminal.caps_from_env()
     let cfg = tui.RunConfig {
         alt_screen: true,
@@ -1903,7 +1917,7 @@ test "headless tui frame renders toolbar canvas and box" {
 }
 
 test "mouse drag moves and resizes selected box using canvas metrics" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
         let doc = Document.new()
         let _ = doc.add_shape(ShapeKind.Rect { x: 4, y: 2, w: 10, h: 4, label: "drag", charset: Charset.Rounded })
         let state = AppState.new(move doc, "drag.vein.json")
@@ -1947,7 +1961,7 @@ test "folder browser modal lists entries from MemFs" {
 }
 
 test "welcome modal displays minimal menu and navigates with j/k" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
         let doc = Document.new()
         let state = AppState.new(move doc, "untitled.vein.json")
         state.mode = InputMode.Welcome
@@ -1972,7 +1986,7 @@ test "welcome modal displays minimal menu and navigates with j/k" {
 }
 
 test "settings modal toggles confirm_quit and rebinds quit key persistently" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
         let doc = Document.new()
         let state = AppState.new(move doc, "untitled.vein.json")
         state.config_path = "cfg/vein/config.json"
@@ -1981,8 +1995,8 @@ test "settings modal toggles confirm_quit and rebinds quit key persistently" {
         // Toggle confirm_quit off (row 0)
         handle_event(mut state, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS })
         assert !state.config.settings.confirm_quit
-        // Rebind Help (idx 4 + 21 = 25) to 'h'? No, pick 'H' (0x48)
-        state.settings_idx = 4u64 + 21u64
+        // Rebind Help (idx 4 + 22 = 26) to 'H' (0x48)
+        state.settings_idx = 4u64 + 22u64
         handle_event(mut state, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS })
         handle_event(mut state, terminal.Event.Key { code: 0x48u32, mods: 0u8, kind: terminal.KEY_PRESS })
         assert state.config.keybinds.help == "H"
@@ -1992,7 +2006,7 @@ test "settings modal toggles confirm_quit and rebinds quit key persistently" {
 }
 
 test "q opens quit confirmation modal and n cancels" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
         let doc = Document.new()
         let _ = doc.add_shape(ShapeKind.Rect { x: 1, y: 1, w: 8, h: 3, label: "x", charset: Charset.Rounded })
         let state = AppState.new(move doc, "unsaved.vein.json")

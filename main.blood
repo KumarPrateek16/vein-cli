@@ -10,13 +10,13 @@ pub fn usage_text() -> str {
     out.push_str("  vein                                      Open a blank diagram in the TUI\n")
     out.push_str("  vein <file.vein.json>                     Open an existing diagram in the TUI\n")
     out.push_str("  vein export <file> [--format FMT] [-o OUT]\n")
-    out.push_str("                                            Export diagram (FMT: unicode|rounded|ascii|svg)\n")
+    out.push_str("                                            Export diagram (FMT: unicode|rounded|ascii|svg|webp)\n")
     out.push_str("  vein --help | -h                          Show this help\n")
     out.push_str("  vein --version | -V                       Show version\n")
     std.bytes.Bytes.into_str_lossy(move out)
 }
 
-priv fn export_file_cmd(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+priv fn export_file_cmd(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     if args.len() < 2u64 {
         std.sys.Stdio.eprintln("vein export: missing input file")
         return 2u8
@@ -55,13 +55,26 @@ priv fn export_file_cmd(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio 
             return 1u8
         },
     }
+    if fmt == "webp" {
+        let dest = match out_path {
+            .Some(p) => p,
+            .None => "diagram.webp",
+        }
+        return match export_webp_file(doc, dest) {
+            .Ok(_) => 0u8,
+            .Err(msg) => {
+                std.sys.Stdio.eprintln("vein export: $msg")
+                1u8
+            },
+        }
+    }
     let rendered = match fmt {
         "unicode" => "${export_text(doc, Charset.Unicode)}\n",
         "rounded" => "${export_text(doc, Charset.Rounded)}\n",
         "ascii" => "${export_text(doc, Charset.Ascii)}\n",
         "svg" => export_svg(doc),
         _ => {
-            std.sys.Stdio.eprintln("vein export: unsupported format '$fmt' (use unicode|rounded|ascii|svg)")
+            std.sys.Stdio.eprintln("vein export: unsupported format '$fmt' (use unicode|rounded|ascii|svg|webp)")
             return 2u8
         },
     }
@@ -84,7 +97,7 @@ priv fn export_file_cmd(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio 
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     let args = std.os.args()
     if args.len() > 0u64 {
         let first = args[0u64]

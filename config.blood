@@ -22,6 +22,7 @@ pub struct KeybindsConfig {
     pub copy_unicode: str = "y",
     pub copy_ascii: str = "Y",
     pub export_svg: str = "S",
+    pub export_webp: str = "w",
     pub export_unicode: str = "e",
     pub export_ascii: str = "E",
     pub help: str = "?",
@@ -155,7 +156,7 @@ pub fn save_config(path: str, cfg: VeinConfig) needs { std.sys.Fs } fails { std.
     write_file_atomic(path, json)?
 }
 
-pub fn keybind_count() -> u64 { 23u64 }
+pub fn keybind_count() -> u64 { 24u64 }
 
 pub fn keybind_name(idx: u64) -> str {
     match idx {
@@ -178,9 +179,10 @@ pub fn keybind_name(idx: u64) -> str {
         16u64 => "Copy Unicode",
         17u64 => "Copy ASCII",
         18u64 => "Export SVG",
-        19u64 => "Export Unicode",
-        20u64 => "Export ASCII",
-        21u64 => "Help",
+        19u64 => "Export WebP",
+        20u64 => "Export Unicode",
+        21u64 => "Export ASCII",
+        22u64 => "Help",
         _ => "Quit",
     }
 }
@@ -206,9 +208,10 @@ pub fn get_keybind(k: KeybindsConfig, idx: u64) -> str {
         16u64 => k.copy_unicode.clone(),
         17u64 => k.copy_ascii.clone(),
         18u64 => k.export_svg.clone(),
-        19u64 => k.export_unicode.clone(),
-        20u64 => k.export_ascii.clone(),
-        21u64 => k.help.clone(),
+        19u64 => k.export_webp.clone(),
+        20u64 => k.export_unicode.clone(),
+        21u64 => k.export_ascii.clone(),
+        22u64 => k.help.clone(),
         _ => k.quit.clone(),
     }
 }
@@ -234,9 +237,10 @@ pub fn set_keybind(mut k: KeybindsConfig, idx: u64, key: str) {
         16u64 => k.copy_unicode = key.clone(),
         17u64 => k.copy_ascii = key.clone(),
         18u64 => k.export_svg = key.clone(),
-        19u64 => k.export_unicode = key.clone(),
-        20u64 => k.export_ascii = key.clone(),
-        21u64 => k.help = key.clone(),
+        19u64 => k.export_webp = key.clone(),
+        20u64 => k.export_unicode = key.clone(),
+        21u64 => k.export_ascii = key.clone(),
+        22u64 => k.help = key.clone(),
         _ => k.quit = key.clone(),
     }
 }
@@ -256,7 +260,7 @@ test "config defaults save reload and custom profile" {
         assert cfg.settings.confirm_quit && cfg.settings.show_welcome
         assert cfg.keybinds.quit == "q" && cfg.keybinds.box_tool == "2"
         cfg.settings.confirm_quit = false
-        set_keybind(mut cfg.keybinds, 22u64, "Q")
+        set_keybind(mut cfg.keybinds, 23u64, "Q")
         cfg.custom_profiles.push(CustomProfile {
             name: "Wireframe",
             charset: "ascii",
