@@ -445,16 +445,53 @@ pub fn Document.hit_test(doc: Document, px: i64, py: i64) -> Option<u64> {
     .None
 }
 
-/// Returns true if `(px, py)` sits on the bottom-right resize handle of the selected shape.
-pub fn Document.hit_resize_handle(doc: Document, px: i64, py: i64) -> bool {
-    let .Some(id) = doc.selected else { return false }
-    let .Some(idx) = doc.find_index(id) else { return false }
+@derive(std.Eq, std.Show, Copy)
+pub enum ResizeHandle {
+    None,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    LineStart,
+    LineEnd,
+}
+
+/// Returns which resize handle (if any) of the selected shape sits near `(px, py)`.
+/// Uses a generous 1-cell hit tolerance so handles are easy to grab in a terminal.
+pub fn Document.hit_resize_corner(doc: Document, px: i64, py: i64) -> ResizeHandle {
+    let .Some(id) = doc.selected else { return ResizeHandle.None }
+    let .Some(idx) = doc.find_index(id) else { return ResizeHandle.None }
     match doc.shapes[idx].kind {
-        ShapeKind.Rect { x, y, w, h, label: _, charset: _ } => px == x + w - 1 && py == y + h - 1,
-        ShapeKind.Diamond { x, y, w, h, label: _, charset: _ } => px == x + w - 1 && py == y + h - 1,
-        ShapeKind.Line { x1: _, y1: _, x2, y2, arrow: _, orthogonal: _ } => px == x2 && py == y2,
-        _ => false,
+        ShapeKind.Rect { x, y, w, h, label: _, charset: _ } => {
+            let rx = x + w - 1
+            let by = y + h - 1
+            if abs_i64(px - rx) <= 1 && abs_i64(py - by) <= 1 { return ResizeHandle.BottomRight }
+            if px == x && py == y { return ResizeHandle.TopLeft }
+            if px == rx && py == y { return ResizeHandle.TopRight }
+            if px == x && py == by { return ResizeHandle.BottomLeft }
+            ResizeHandle.None
+        },
+        ShapeKind.Diamond { x, y, w, h, label: _, charset: _ } => {
+            let rx = x + w - 1
+            let by = y + h - 1
+            if abs_i64(px - rx) <= 1 && abs_i64(py - by) <= 1 { return ResizeHandle.BottomRight }
+            if abs_i64(px - x) <= 1 && abs_i64(py - y) <= 1 { return ResizeHandle.TopLeft }
+            if abs_i64(px - rx) <= 1 && abs_i64(py - y) <= 1 { return ResizeHandle.TopRight }
+            if abs_i64(px - x) <= 1 && abs_i64(py - by) <= 1 { return ResizeHandle.BottomLeft }
+            ResizeHandle.None
+        },
+        ShapeKind.Line { x1, y1, x2, y2, arrow: _, orthogonal: _ } => {
+            if abs_i64(px - x2) <= 1 && abs_i64(py - y2) <= 1 { return ResizeHandle.LineEnd }
+            if abs_i64(px - x1) <= 1 && abs_i64(py - y1) <= 1 { return ResizeHandle.LineStart }
+            ResizeHandle.None
+        },
+        _ => ResizeHandle.None,
     }
+}
+
+/// Returns true if `(px, py)` sits on any resize handle of the selected shape.
+pub fn Document.hit_resize_handle(doc: Document, px: i64, py: i64) -> bool {
+    !(doc.hit_resize_corner(px, py) is ResizeHandle.None)
 }
 
 pub fn shape_move(mut s: Shape, dx: i64, dy: i64) {
@@ -481,23 +518,100 @@ pub fn shape_move(mut s: Shape, dx: i64, dy: i64) {
     }
 }
 
-pub fn shape_resize_to(mut s: Shape, px: i64, py: i64) {
+pub fn shape_resize_handle_to(mut s: Shape, handle: ResizeHandle, px: i64, py: i64) {
     match s.kind {
-        ShapeKind.Rect { x, y, w: _, h: _, label, charset } => {
-            let nw = max_i64(MIN_BOX_W, px - x + 1)
-            let nh = max_i64(MIN_BOX_H, py - y + 1)
-            s.kind = ShapeKind.Rect { x, y, w: nw, h: nh, label: label.clone(), charset }
+        ShapeKind.Rect { x, y, w, h, label, charset } => {
+            let x2 = x + w - 1
+            let y2 = y + h - 1
+            let (nx, ny, nw, nh) = match handle {
+                ResizeHandle.TopLeft => {
+                    let tx = min_i64(px, x2 - MIN_BOX_W + 1)
+                    let ty = min_i64(py, y2 - MIN_BOX_H + 1)
+                    (tx, ty, x2 - tx + 1, y2 - ty + 1)
+                },
+                ResizeHandle.TopRight => {
+                    let ty = min_i64(py, y2 - MIN_BOX_H + 1)
+                    (x, ty, max_i64(MIN_BOX_W, px - x + 1), y2 - ty + 1)
+                },
+                ResizeHandle.BottomLeft => {
+                    let tx = min_i64(px, x2 - MIN_BOX_W + 1)
+                    (tx, y, x2 - tx + 1, max_i64(MIN_BOX_H, py - y + 1))
+                },
+                _ => {
+                    (x, y, max_i64(MIN_BOX_W, px - x + 1), max_i64(MIN_BOX_H, py - y + 1))
+                },
+            }
+            s.kind = ShapeKind.Rect { x: nx, y: ny, w: nw, h: nh, label: label.clone(), charset }
         },
-        ShapeKind.Diamond { x, y, w: _, h: _, label, charset } => {
-            let nw = max_i64(MIN_DIAMOND_W, px - x + 1)
-            let nh = max_i64(MIN_DIAMOND_H, py - y + 1)
-            s.kind = ShapeKind.Diamond { x, y, w: nw, h: nh, label: label.clone(), charset }
+        ShapeKind.Diamond { x, y, w, h, label, charset } => {
+            let x2 = x + w - 1
+            let y2 = y + h - 1
+            let (nx, ny, nw, nh) = match handle {
+                ResizeHandle.TopLeft => {
+                    let tx = min_i64(px, x2 - MIN_DIAMOND_W + 1)
+                    let ty = min_i64(py, y2 - MIN_DIAMOND_H + 1)
+                    (tx, ty, x2 - tx + 1, y2 - ty + 1)
+                },
+                ResizeHandle.TopRight => {
+                    let ty = min_i64(py, y2 - MIN_DIAMOND_H + 1)
+                    (x, ty, max_i64(MIN_DIAMOND_W, px - x + 1), y2 - ty + 1)
+                },
+                ResizeHandle.BottomLeft => {
+                    let tx = min_i64(px, x2 - MIN_DIAMOND_W + 1)
+                    (tx, y, x2 - tx + 1, max_i64(MIN_DIAMOND_H, py - y + 1))
+                },
+                _ => {
+                    (x, y, max_i64(MIN_DIAMOND_W, px - x + 1), max_i64(MIN_DIAMOND_H, py - y + 1))
+                },
+            }
+            s.kind = ShapeKind.Diamond { x: nx, y: ny, w: nw, h: nh, label: label.clone(), charset }
         },
-        ShapeKind.Line { x1, y1, x2: _, y2: _, arrow, orthogonal } => {
-            s.kind = ShapeKind.Line { x1, y1, x2: px, y2: py, arrow, orthogonal }
+        ShapeKind.Line { x1, y1, x2, y2, arrow, orthogonal } => {
+            if handle is ResizeHandle.LineStart {
+                s.kind = ShapeKind.Line { x1: px, y1: py, x2, y2, arrow, orthogonal }
+            } else {
+                s.kind = ShapeKind.Line { x1, y1, x2: px, y2: py, arrow, orthogonal }
+            }
         },
         _ => {},
     }
+}
+
+pub fn shape_resize_to(mut s: Shape, px: i64, py: i64) {
+    shape_resize_handle_to(mut s, ResizeHandle.BottomRight, px, py)
+}
+
+pub fn Document.resize_selected_by(mut doc: Document, dw: i64, dh: i64, record_undo: bool) -> bool {
+    let .Some(id) = doc.selected else { return false }
+    let .Some(idx) = doc.find_index(id) else { return false }
+    if record_undo { doc.push_undo() }
+    match doc.shapes[idx].kind {
+        ShapeKind.Rect { x, y, w, h, label, charset } => {
+            let nw = max_i64(MIN_BOX_W, w + dw)
+            let nh = max_i64(MIN_BOX_H, h + dh)
+            doc.shapes[idx].kind = ShapeKind.Rect { x, y, w: nw, h: nh, label: label.clone(), charset }
+            true
+        },
+        ShapeKind.Diamond { x, y, w, h, label, charset } => {
+            let nw = max_i64(MIN_DIAMOND_W, w + dw)
+            let nh = max_i64(MIN_DIAMOND_H, h + dh)
+            doc.shapes[idx].kind = ShapeKind.Diamond { x, y, w: nw, h: nh, label: label.clone(), charset }
+            true
+        },
+        ShapeKind.Line { x1, y1, x2, y2, arrow, orthogonal } => {
+            doc.shapes[idx].kind = ShapeKind.Line { x1, y1, x2: x2 + dw, y2: y2 + dh, arrow, orthogonal }
+            true
+        },
+        _ => false,
+    }
+}
+
+pub fn Document.resize_selected_handle_to(mut doc: Document, handle: ResizeHandle, px: i64, py: i64, record_undo: bool) -> bool {
+    let .Some(id) = doc.selected else { return false }
+    let .Some(idx) = doc.find_index(id) else { return false }
+    if record_undo { doc.push_undo() }
+    shape_resize_handle_to(mut doc.shapes[idx], handle, px, py)
+    true
 }
 
 pub fn Document.move_selected(mut doc: Document, dx: i64, dy: i64, record_undo: bool) -> bool {
@@ -689,4 +803,26 @@ test "floor div and negative stroke bounds" {
     let s = Shape { id: 1u64, kind: ShapeKind.Stroke { points: move pts }, color: 0u8 }
     let b = shape_bounds(s)
     assert b.x == -2 && b.y == -2 && b.w == 4 && b.h == 4
+}
+
+test "all four corner handles and line endpoints resize cleanly" {
+    let doc = Document.new()
+    let _ = doc.add_shape(ShapeKind.Rect { x: 10, y: 10, w: 10, h: 6, label: "box", charset: Charset.Rounded })
+    // Bottom-right tolerance hits (19,15) and adjacent (20,15)
+    assert doc.hit_resize_corner(19, 15) == ResizeHandle.BottomRight
+    assert doc.hit_resize_corner(20, 15) == ResizeHandle.BottomRight
+    assert doc.hit_resize_corner(10, 10) == ResizeHandle.TopLeft
+    assert doc.resize_selected_handle_to(ResizeHandle.TopLeft, 8, 8, true)
+    let b1 = shape_bounds(doc.shapes[0])
+    assert b1.x == 8 && b1.y == 8 && b1.w == 12 && b1.h == 8
+    assert doc.resize_selected_by(4, 2, true)
+    let b2 = shape_bounds(doc.shapes[0])
+    assert b2.w == 16 && b2.h == 10
+
+    let _ = doc.add_shape(ShapeKind.Line { x1: 2, y1: 2, x2: 12, y2: 2, arrow: true, orthogonal: true })
+    assert doc.hit_resize_corner(2, 2) == ResizeHandle.LineStart
+    assert doc.hit_resize_corner(12, 2) == ResizeHandle.LineEnd
+    assert doc.resize_selected_handle_to(ResizeHandle.LineStart, 0, 4, true)
+    let lb = shape_bounds(doc.shapes[1])
+    assert lb.x == 0 && lb.y == 2 && lb.w == 13 && lb.h == 3
 }

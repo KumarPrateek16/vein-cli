@@ -59,7 +59,7 @@ pub enum DragKind {
     DrawShape { sx: i64, sy: i64 },
     DrawStroke,
     MoveShape { last_x: i64, last_y: i64, recorded: bool },
-    ResizeShape { recorded: bool },
+    ResizeShape { handle: ResizeHandle, recorded: bool },
     PanCanvas { last_sx: i64, last_sy: i64 },
 }
 
@@ -606,6 +606,39 @@ priv fn handle_normal_key(mut state: AppState, code: u32, mods: u8) needs { std.
         state.status = "Ready"
         return
     }
+    if code == 0x2bu32 || code == 0x3du32 { // + / = -> widen selected
+        if state.doc.resize_selected_by(2, 0, true) {
+            state.status = "Resized wider"
+        }
+        return
+    }
+    if code == 0x2du32 || code == 0x5fu32 { // - / _ -> narrow selected
+        if state.doc.resize_selected_by(-2, 0, true) {
+            state.status = "Resized narrower"
+        }
+        return
+    }
+    if (mods & terminal.MOD_ALT) != 0u8 && code == terminal.KEY_LEFT {
+        let _ = state.doc.resize_selected_by(-1, 0, true)
+        state.status = "Resized width -"
+        return
+    }
+    if (mods & terminal.MOD_ALT) != 0u8 && code == terminal.KEY_RIGHT {
+        let _ = state.doc.resize_selected_by(1, 0, true)
+        state.status = "Resized width +"
+        return
+    }
+    if (mods & terminal.MOD_ALT) != 0u8 && code == terminal.KEY_UP {
+        let _ = state.doc.resize_selected_by(0, -1, true)
+        state.status = "Resized height -"
+        return
+    }
+    if (mods & terminal.MOD_ALT) != 0u8 && code == terminal.KEY_DOWN {
+        let _ = state.doc.resize_selected_by(0, 1, true)
+        state.status = "Resized height +"
+        return
+    }
+
     if code == terminal.KEY_LEFT {
         if shift && state.tool is Tool.Select {
             let _ = state.doc.move_selected(-1, 0, true)
@@ -804,7 +837,21 @@ priv fn handle_mouse(mut state: AppState, kind: u8, button: u8, col: u32, row: u
     if !(state.mode is InputMode.Normal) { return }
     let (dx, dy) = screen_to_doc(state, col, row)
 
-    match kind {
+    let active_drag = !(state.drag is DragKind.None)
+    let eff_kind = if kind == terminal.MOUSE_MOVE && active_drag { terminal.MOUSE_DRAG } else { kind }
+
+    match eff_kind {
+        terminal.MOUSE_MOVE => {
+            if inside_canvas(state, col, row) {
+                state.cursor_x = dx
+                state.cursor_y = dy
+                if !(state.doc.hit_resize_corner(dx, dy) is ResizeHandle.None) {
+                    state.status = "Drag ◆ handle to resize"
+                } else if state.tool is Tool.Select && state.doc.hit_test(dx, dy) is .Some(_) {
+                    state.status = "Drag to move · drag ◆ corner to resize"
+                }
+            }
+        },
         terminal.MOUSE_PRESS => {
             if !inside_canvas(state, col, row) { return }
             state.cursor_x = dx
@@ -813,16 +860,25 @@ priv fn handle_mouse(mut state: AppState, kind: u8, button: u8, col: u32, row: u
                 state.drag = DragKind.PanCanvas { last_sx: col.to_i64(), last_sy: row.to_i64() }
                 return
             }
+            // Allow grabbing resize handles directly in any non-Pencil tool.
+            if !(state.tool is Tool.Pencil) {
+                let rh = state.doc.hit_resize_corner(dx, dy)
+                if !(rh is ResizeHandle.None) {
+                    state.drag = DragKind.ResizeShape { handle: rh, recorded: false }
+                    state.status = "Resizing — release to finish"
+                    return
+                }
+            }
             match state.tool {
                 Tool.Select => {
-                    if state.doc.hit_resize_handle(dx, dy) {
-                        state.drag = DragKind.ResizeShape { recorded: false }
-                    } else if state.doc.hit_test(dx, dy) is .Some(id) {
+                    if state.doc.hit_test(dx, dy) is .Some(id) {
                         state.doc.selected = .Some(id)
                         state.drag = DragKind.MoveShape { last_x: dx, last_y: dy, recorded: false }
+                        state.status = "Moving — release to drop"
                     } else {
                         state.doc.selected = .None
                         state.drag = DragKind.None
+                        state.status = "Ready"
                     }
                 },
                 Tool.Text => {
@@ -857,9 +913,9 @@ priv fn handle_mouse(mut state: AppState, kind: u8, button: u8, col: u32, row: u
                         state.drag = DragKind.MoveShape { last_x: dx, last_y: dy, recorded: true }
                     }
                 },
-                DragKind.ResizeShape { recorded } => {
-                    let _ = state.doc.resize_selected_to(dx, dy, !recorded)
-                    state.drag = DragKind.ResizeShape { recorded: true }
+                DragKind.ResizeShape { handle, recorded } => {
+                    let _ = state.doc.resize_selected_handle_to(handle, dx, dy, !recorded)
+                    state.drag = DragKind.ResizeShape { handle, recorded: true }
                 },
                 DragKind.DrawStroke => {
                     state.active_stroke.push(mouse_to_dot(state, col, row, sub_x, sub_y))
@@ -879,6 +935,12 @@ priv fn handle_mouse(mut state: AppState, kind: u8, button: u8, col: u32, row: u
                         let _ = state.doc.add_shape(ShapeKind.Stroke { points: move pts })
                         state.status = "Added Braille stroke"
                     }
+                },
+                DragKind.MoveShape { last_x: _, last_y: _, recorded } => {
+                    if recorded { state.status = "Moved shape" }
+                },
+                DragKind.ResizeShape { handle: _, recorded } => {
+                    if recorded { state.status = "Resized shape" }
                 },
                 _ => {},
             }
@@ -1686,14 +1748,42 @@ pub fn paint_board(state: AppState, d: tui.engine.Decl, l: tui.engine.Laid, mut 
 
         paint_cellbuf(buf, mut g, ax, ay, aw, ah, fg, bg)
 
-        // Selection bounding highlight & resize handle
+        // Selection bounding highlight & grabbable corner/endpoint resize handles
         if state.doc.selected is .Some(sel_id) && state.doc.find_index(sel_id) is .Some(idx) {
-            let b = shape_bounds(state.doc.shapes[idx])
-            let hx = b.x + b.w - 1 - ox
-            let hy = b.y + b.h - 1 - oy
             let sel_st = terminal.Style { fg: accent, bg, attr: terminal.ATTR_BOLD }
-            if hx >= 0 && hy >= 0 && hx < aw.to_i64() && hy < ah.to_i64() {
-                terminal.put_char(mut g, ax + hx.to_u64(), ay + hy.to_u64(), std.text.Char(0x25c6u32), sel_st) // '◆'
+            let handle_ch = std.text.Char(0x25c6u32) // '◆'
+            match state.doc.shapes[idx].kind {
+                ShapeKind.Line { x1, y1, x2, y2, arrow: _, orthogonal: _ } => {
+                    let sx1 = x1 - ox
+                    let sy1 = y1 - oy
+                    let sx2 = x2 - ox
+                    let sy2 = y2 - oy
+                    if sx1 >= 0 && sy1 >= 0 && sx1 < aw.to_i64() && sy1 < ah.to_i64() {
+                        terminal.put_char(mut g, ax + sx1.to_u64(), ay + sy1.to_u64(), handle_ch, sel_st)
+                    }
+                    if sx2 >= 0 && sy2 >= 0 && sx2 < aw.to_i64() && sy2 < ah.to_i64() {
+                        terminal.put_char(mut g, ax + sx2.to_u64(), ay + sy2.to_u64(), handle_ch, sel_st)
+                    }
+                },
+                ShapeKind.Rect { x, y, w, h, label: _, charset: _ } | ShapeKind.Diamond { x, y, w, h, label: _, charset: _ } => {
+                    let lx = x - ox
+                    let ty = y - oy
+                    let rx = x + w - 1 - ox
+                    let by = y + h - 1 - oy
+                    if lx >= 0 && ty >= 0 && lx < aw.to_i64() && ty < ah.to_i64() {
+                        terminal.put_char(mut g, ax + lx.to_u64(), ay + ty.to_u64(), handle_ch, sel_st)
+                    }
+                    if rx >= 0 && ty >= 0 && rx < aw.to_i64() && ty < ah.to_i64() {
+                        terminal.put_char(mut g, ax + rx.to_u64(), ay + ty.to_u64(), handle_ch, sel_st)
+                    }
+                    if lx >= 0 && by >= 0 && lx < aw.to_i64() && by < ah.to_i64() {
+                        terminal.put_char(mut g, ax + lx.to_u64(), ay + by.to_u64(), handle_ch, sel_st)
+                    }
+                    if rx >= 0 && by >= 0 && rx < aw.to_i64() && by < ah.to_i64() {
+                        terminal.put_char(mut g, ax + rx.to_u64(), ay + by.to_u64(), handle_ch, sel_st)
+                    }
+                },
+                _ => {},
             }
         }
 
@@ -1776,7 +1866,11 @@ pub fn run_tui(mut state: AppState) -> i32 needs { terminal.HostSys, terminal.Te
             let empty: [u8] = []
             rt.step_bytes(empty, h.now(), mut events)
             for ev in events {
-                if rt.route_event(ev) is .Some(mi) {
+                // Keep active drags pinned to the canvas so dragging over chrome never drops release.
+                if !(state.drag is DragKind.None) && ev is terminal.Event.Mouse { .. } {
+                    handle_event(mut state, ev)
+                    rt.mark_dirty()
+                } else if rt.route_event(ev) is .Some(mi) {
                     if rt.msg_at(mi) is .Some(msg) {
                         apply_msg(mut state, msg)
                         rt.mark_dirty()
@@ -1803,9 +1897,37 @@ test "headless tui frame renders toolbar canvas and box" {
     let text = rt.capture_text()
     assert text.contains("+  New") && text.contains("▤  Open") && text.contains("↓  Save")
     assert text.contains("1 Select") && text.contains("2 Box") && text.contains("7 Pencil")
-    assert text.contains("┌──────────┐") && text.contains("vein") && text.contains("NORMAL")
+    assert text.contains("──────────") && text.contains("vein") && text.contains("NORMAL")
     assert text.contains("demo.vein.json ●")
     assert !text.contains("vein·")
+}
+
+test "mouse drag moves and resizes selected box using canvas metrics" {
+    provide { std.sys.MemFs } {
+        let doc = Document.new()
+        let _ = doc.add_shape(ShapeKind.Rect { x: 4, y: 2, w: 10, h: 4, label: "drag", charset: Charset.Rounded })
+        let state = AppState.new(move doc, "drag.vein.json")
+        state.tool = Tool.Select
+        let caps = terminal.caps_for("xterm-256color", "truecolor", .None, .None)
+        let rt = tui.Runtime.new<AppMsg>(120u16, 24u16, ui.tokens.Theme.Dark, caps, tui.RunConfig {})
+        let _ = rt.render_with_canvas(0u64, { mut v => draw_app(state, mut v) }, { d, l, mut g => paint_board(state, d, l, mut g) })
+        sync_canvas_metrics(mut state, rt)
+        let ox = state.canvas_x.to_u32()
+        let oy = state.canvas_y.to_u32()
+        // Move box by (+5, +3) by dragging interior (8, 4) -> (13, 7)
+        handle_event(mut state, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: ox + 8u32, row: oy + 4u32, mods: 0u8 })
+        handle_event(mut state, terminal.Event.Mouse { kind: terminal.MOUSE_DRAG, button: 0u8, col: ox + 13u32, row: oy + 7u32, mods: 0u8 })
+        handle_event(mut state, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: ox + 13u32, row: oy + 7u32, mods: 0u8 })
+        let b1 = shape_bounds(state.doc.shapes[0])
+        assert b1.x == 9 && b1.y == 5 && b1.w == 10 && b1.h == 4
+        // Resize from bottom-right handle even after switching to Box tool
+        state.tool = Tool.Box
+        handle_event(mut state, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: ox + 18u32, row: oy + 8u32, mods: 0u8 })
+        handle_event(mut state, terminal.Event.Mouse { kind: terminal.MOUSE_MOVE, button: 3u8, col: ox + 24u32, row: oy + 12u32, mods: 0u8 })
+        handle_event(mut state, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: ox + 24u32, row: oy + 12u32, mods: 0u8 })
+        let b2 = shape_bounds(state.doc.shapes[0])
+        assert b2.x == 9 && b2.y == 5 && b2.w == 16 && b2.h == 8
+    }
 }
 
 test "folder browser modal lists entries from MemFs" {
