@@ -218,37 +218,44 @@ priv fn draw_diamond(mut buf: CellBuf, x: i64, y: i64, w: i64, h: i64, label: st
     let cx = x + rx
     let cy = y + ry
     let is_ascii = mode is Charset.Ascii
-    let top_ch = if is_ascii { 0x5eu32 } else { 0x25c7u32 } // '^' or '◇'
-    let bot_ch = if is_ascii { 0x76u32 } else { 0x25c7u32 } // 'v' or '◇'
+    let slash = if is_ascii { 0x2fu32 } else { 0x2571u32 }  // '/' or '╱'
+    let bslash = if is_ascii { 0x5cu32 } else { 0x2572u32 } // '\' or '╲'
+    let horiz = if is_ascii { 0x2du32 } else { 0x2500u32 }  // '-' or '─'
     let side_ch = if is_ascii { 0x2bu32 } else { 0x25c7u32 } // '+' or '◇'
-    let slash = 0x2fu32     // '/'
-    let bslash = 0x5cu32    // '\'
+    let flat = max_i64(0, rx - ry)
     for row in 0i64..(ry * 2 + 1) {
         let dy = abs_i64(row - ry)
-        let span = if ry == 0 { rx } else { (rx * (ry - dy)) / ry }
+        let span = flat + (ry - dy)
         let sy = y + row
-        if span == 0 {
-            if row == 0 {
-                buf.put_raw(cx, sy, top_ch, color)
+        let lx = cx - span
+        let rxx = cx + span
+        for ix in (lx + 1)..rxx {
+            buf.put_raw(ix, sy, 32u32, color)
+        }
+        if row == 0 || row == ry * 2 {
+            if flat > 0 {
+                for ix in (lx + 1)..rxx {
+                    buf.put_raw(ix, sy, horiz, color)
+                }
+                if row == 0 {
+                    buf.put_raw(lx, sy, slash, color)
+                    buf.put_raw(rxx, sy, bslash, color)
+                } else {
+                    buf.put_raw(lx, sy, bslash, color)
+                    buf.put_raw(rxx, sy, slash, color)
+                }
             } else {
-                buf.put_raw(cx, sy, bot_ch, color)
+                buf.put_raw(cx, sy, if is_ascii { if row == 0 { 0x5eu32 } else { 0x76u32 } } else { 0x25c7u32 }, color)
             }
+        } else if row == ry {
+            buf.put_raw(lx, sy, side_ch, color)
+            buf.put_raw(rxx, sy, side_ch, color)
+        } else if row < ry {
+            buf.put_raw(lx, sy, slash, color)
+            buf.put_raw(rxx, sy, bslash, color)
         } else {
-            let lx = cx - span
-            let rxx = cx + span
-            for ix in (lx + 1)..rxx {
-                buf.put_raw(ix, sy, 32u32, color)
-            }
-            if row == ry {
-                buf.put_raw(lx, sy, side_ch, color)
-                buf.put_raw(rxx, sy, side_ch, color)
-            } else if row < ry {
-                buf.put_raw(lx, sy, slash, color)
-                buf.put_raw(rxx, sy, bslash, color)
-            } else {
-                buf.put_raw(lx, sy, bslash, color)
-                buf.put_raw(rxx, sy, slash, color)
-            }
+            buf.put_raw(lx, sy, bslash, color)
+            buf.put_raw(rxx, sy, slash, color)
         }
     }
     draw_text_centered(mut buf, cx, cy, max_i64(1, rx * 2 - 3), max_i64(1, ry * 2 - 1), label, color)
