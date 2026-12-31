@@ -22,10 +22,10 @@ Sketch architecture diagrams, flowcharts, and freehand notes straight in your te
 
 ## Features
 
-- **Startup Welcome Screen** — New sessions open with a quick-start prompt featuring **+ New File**, **▤ Open Folder**, a **Profile picker**, and a keybind cheat-sheet.
-- **Drawing Profiles (`p`)** — Switch between **Architecture** (rounded, orthogonal, grid on), **ASCII** (`+-|`, monochrome), **Flowchart** (sharp Unicode, diamond tool), and **Sketch** (freehand Braille pencil, grid off). The active profile is saved inside `.vein.json`.
-- **Robust, Persistent Files** — Built-in **folder browser** (`Ctrl+O` or `vein <dir>`), unsaved change indicator (`●`), unsaved-changes warning on New File (`Ctrl+N`), and **atomic writes** (`std.sys.Fs.write_atomic`) so saves never corrupt existing diagrams.
-- **Clean 2-Row Header & Footer** — Spacious top toolbar with readable tool/style controls and a bottom status bar + human-readable keybind guide.
+- **Minimal Welcome Menu** — New sessions open a clean vertical obsidian-and-crimson start screen with **New File**, **Open File**, **Profiles**, **Keybinds**, and **Settings** (`↑↓`/`jk` + `Enter`, or direct hotkeys).
+- **Drawing Profiles + Custom Profiles (`p`)** — Built-in **Architecture**, **ASCII**, **Flowchart**, and **Sketch** profiles, plus **custom profiles** saved from your current canvas settings (`c` inside the Profiles modal, `d` to delete). The active profile is saved inside `.vein.json`.
+- **Settings & Remappable Keybinds (`,`)** — Toggle `Confirm on quit`, `Show welcome menu`, and `Grid on by default`, reset defaults, or rebind any key with conflict checking. Saved atomically to `~/.config/vein/config.json` (current behavior is the default).
+- **Obsidian Black & Crimson Red Theme** — Custom truecolor terminal palette with a clean 2-row header and 2-row footer, plus a quit confirmation modal (`y`/`n`, and `Save & Quit` when there are unsaved changes).
 - **Shapes & Smart Junctions** — Select, Box, Diamond/Decision node, Text label, Line, Arrow (orthogonal or straight), and Freehand **Braille pencil** (2×4 sub-cell resolution with ASCII fallback). Overlapping box borders and orthogonal lines merge automatically (`├`, `┤`, `┬`, `┴`, `┼`).
 - **Interactive Editing** — Select, drag/move, corner resize handle (`◆`), duplicate, z-order (`[` / `]`), inline label editing, pan with mouse wheel or right-drag, and undo/redo history (up to 64 snapshots).
 - **Export & Clipboard** — One-key copy to clipboard (OSC 52) and headless CLI export to **Unicode**, **Rounded**, **ASCII**, or **SVG**.
@@ -90,7 +90,8 @@ Headless export (great for docs/CI):
 - `render.blood` — Pure cell-buffer rasterizer with solid interior masking, junction merging, diamond/box rendering, orthogonal arrows, and 2×4 Braille freehand drawing.
 - `format.blood` — Unicode/Rounded/ASCII text export, standalone SVG export, OSC 52 clipboard encoding, JSON persistence (backward-compatible), and atomic file saves.
 - `browser.blood` — Folder browser directory listing and path helpers (tested on `std.sys.MemFs`).
-- `app.blood` — Interactive `pkg/tui` editor, 2-row header/footer, welcome modal, folder browser modal, mouse/keyboard handlers, and headless UI tests.
+- `config.blood` — Persistent user settings, custom profiles, and remappable keybinds (`~/.config/vein/config.json`, tested on `std.sys.MemFs`).
+- `app.blood` — Interactive `pkg/tui` editor, obsidian/crimson theme, welcome menu, profiles/settings/browser/quit modals, mouse/keyboard handlers, and headless UI tests.
 - `main.blood` — CLI entry point (`vein`, `vein <file>`, `vein <dir>`, `vein export`).
 - `examples/architecture.vein.json` — Sample architecture diagram shown above.
 
