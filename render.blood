@@ -1,0 +1,447 @@
+/// Pure cell-buffer rasterizer for vein: boxes, diamonds, text, orthogonal/diagonal arrows,
+/// smart junction merging, and 2x4 Braille freehand strokes.
+namespace vein
+
+// Orthogonal connection mask bits for smart box-drawing junction merging.
+priv const CONN_N: u8 = 1u8
+priv const CONN_S: u8 = 2u8
+priv const CONN_W: u8 = 4u8
+priv const CONN_E: u8 = 8u8
+
+priv const BRAILLE_BASE: u32 = 0x2800u32
+priv const BRAILLE_MAX: u32 = 0x28ffu32
+
+pub struct CellBuf {
+    pub w: u64,
+    pub h: u64,
+    pub glyphs: Vec<u32>,
+    pub colors: Vec<u8>,
+    pub conn: Vec<u8>,
+    pub round: Vec<bool>,
+    pub braille: Vec<u8>,
+}
+
+pub fn CellBuf.new(w: u64, h: u64) -> CellBuf {
+    let n = w * h
+    CellBuf {
+        w,
+        h,
+        glyphs: Vec.filled<u32>(n, 32u32),
+        colors: Vec.filled<u8>(n, 0u8),
+        conn: Vec.filled<u8>(n, 0u8),
+        round: Vec.filled<bool>(n, false),
+        braille: Vec.filled<u8>(n, 0u8),
+    }
+}
+
+priv fn cell_idx(buf: CellBuf, x: i64, y: i64) -> Option<u64> {
+    if x < 0 || y < 0 { return .None }
+    let ux = x.to_u64()
+    let uy = y.to_u64()
+    if ux >= buf.w || uy >= buf.h { return .None }
+    .Some(uy * buf.w + ux)
+}
+
+pub fn CellBuf.put_raw(mut buf: CellBuf, x: i64, y: i64, ch: u32, color: u8) {
+    let .Some(idx) = cell_idx(buf, x, y) else { return }
+    buf.glyphs[idx] = ch
+    buf.colors[idx] = color
+    buf.conn[idx] = 0u8
+    buf.round[idx] = false
+    buf.braille[idx] = 0u8
+}
+
+priv fn CellBuf.add_conn(mut buf: CellBuf, x: i64, y: i64, bits: u8, color: u8, rounded: bool, mode: Charset) {
+    let .Some(idx) = cell_idx(buf, x, y) else { return }
+    let merged = buf.conn[idx] | bits
+    buf.conn[idx] = merged
+    let is_round = rounded && (merged == (CONN_S | CONN_E) || merged == (CONN_S | CONN_W) || merged == (CONN_N | CONN_E) || merged == (CONN_N | CONN_W))
+    buf.round[idx] = is_round
+    buf.braille[idx] = 0u8
+    buf.glyphs[idx] = glyph_for_conn(merged, is_round, mode)
+    buf.colors[idx] = color
+}
+
+priv fn glyph_for_conn(mask: u8, rounded: bool, mode: Charset) -> u32 {
+    if mode is Charset.Ascii {
+        let horiz = (mask & (CONN_W | CONN_E)) != 0u8
+        let vert = (mask & (CONN_N | CONN_S)) != 0u8
+        if horiz && vert { 0x2bu32 }       // '+'
+        else if horiz { 0x2du32 }          // '-'
+        else if vert { 0x7cu32 }           // '|'
+        else { 0x2bu32 }
+    } else {
+        match mask {
+            0x0cu8 => 0x2500u32, // ─ (W|E)
+            0x04u8 => 0x2500u32, // ─ (W)
+            0x08u8 => 0x2500u32, // ─ (E)
+            0x03u8 => 0x2502u32, // │ (N|S)
+            0x01u8 => 0x2502u32, // │ (N)
+            0x02u8 => 0x2502u32, // │ (S)
+            0x0au8 => if rounded { 0x256du32 } else { 0x250cu32 }, // ╭ or ┌ (S|E)
+            0x06u8 => if rounded { 0x256eu32 } else { 0x2510u32 }, // ╮ or ┐ (S|W)
+            0x09u8 => if rounded { 0x2570u32 } else { 0x2514u32 }, // ╰ or └ (N|E)
+            0x05u8 => if rounded { 0x256fu32 } else { 0x2518u32 }, // ╯ or ┘ (N|W)
+            0x0bu8 => 0x251cu32, // ├ (N|S|E)
+            0x07u8 => 0x2524u32, // ┤ (N|S|W)
+            0x0eu8 => 0x252cu32, // ┬ (S|W|E)
+            0x0du8 => 0x2534u32, // ┴ (N|W|E)
+            _ => 0x253cu32,      // ┼
+        }
+    }
+}
+
+priv fn effective_mode(shape_cs: Charset, override_mode: Option<Charset>) -> Charset {
+    match override_mode {
+        .Some(m) => m,
+        .None => shape_cs,
+    }
+}
+
+priv fn put_braille_dot(mut buf: CellBuf, dx: i64, dy: i64, ox: i64, oy: i64, color: u8, mode: Charset) {
+    let cx = floor_div(dx, 2) - ox
+    let cy = floor_div(dy, 4) - oy
+    let .Some(idx) = cell_idx(buf, cx, cy) else { return }
+    let sx = floor_mod(dx, 2).to_u8()
+    let sy = floor_mod(dy, 4).to_u8()
+    let bit: u8 = 1u8 << (sy * 2u8 + sx)
+    let mask = buf.braille[idx] | bit
+    buf.braille[idx] = mask
+    buf.conn[idx] = 0u8
+    buf.round[idx] = false
+    buf.colors[idx] = color
+    buf.glyphs[idx] = if mode is Charset.Ascii {
+        terminal.ascii_dots_char(mask)
+    } else {
+        terminal.braille_char(mask)
+    }
+}
+
+priv fn draw_braille_segment(mut buf: CellBuf, x0: i64, y0: i64, x1: i64, y1: i64, ox: i64, oy: i64, color: u8, mode: Charset) {
+    let dx = abs_i64(x1 - x0)
+    let dy = -abs_i64(y1 - y0)
+    let sx = if x0 < x1 { 1i64 } else { -1i64 }
+    let sy = if y0 < y1 { 1i64 } else { -1i64 }
+    let err = dx + dy
+    let cx = x0
+    let cy = y0
+    loop {
+        put_braille_dot(mut buf, cx, cy, ox, oy, color, mode)
+        if cx == x1 && cy == y1 { break }
+        let e2 = err * 2
+        if e2 >= dy {
+            err += dy
+            cx += sx
+        }
+        if e2 <= dx {
+            err += dx
+            cy += sy
+        }
+    }
+}
+
+priv fn draw_text_centered(mut buf: CellBuf, cx: i64, cy: i64, max_w: i64, max_h: i64, text: str, color: u8) {
+    if text.is_empty() || max_w <= 0 || max_h <= 0 { return }
+    let lines = text.lines()
+    let n_lines = min_i64(lines.len().to_i64(), max_h)
+    let start_y = cy - (n_lines - 1) / 2
+    for li in 0i64..n_lines {
+        let line = lines[li.to_u64()]
+        let lw = min_i64(char_count(line), max_w)
+        let start_x = cx - lw / 2
+        let col = 0i64
+        let i = 0u64
+        while i < line.len() && col < lw {
+            let d = std.text.decode_char(line, i)
+            let step = if d.len == 0 { 1u64 } else { d.len }
+            if d.c != 0x0au32 && d.c != 0x0du32 {
+                buf.put_raw(start_x + col, start_y + li, d.c, color)
+                col += 1
+            }
+            i += step
+        }
+    }
+}
+
+priv fn draw_text_left(mut buf: CellBuf, x: i64, y: i64, text: str, color: u8) {
+    if text.is_empty() { return }
+    let lines = text.lines()
+    for li in 0u64..lines.len() {
+        let line = lines[li]
+        let col = 0i64
+        let i = 0u64
+        while i < line.len() {
+            let d = std.text.decode_char(line, i)
+            let step = if d.len == 0 { 1u64 } else { d.len }
+            if d.c != 0x0au32 && d.c != 0x0du32 {
+                buf.put_raw(x + col, y + li.to_i64(), d.c, color)
+                col += 1
+            }
+            i += step
+        }
+    }
+}
+
+priv fn draw_rect(mut buf: CellBuf, x: i64, y: i64, w: i64, h: i64, label: str, color: u8, mode: Charset) {
+    if w < 2 || h < 2 { return }
+    let rounded = mode is Charset.Rounded
+    let x2 = x + w - 1
+    let y2 = y + h - 1
+    // Clear interior so overlapping boxes look solid like Excalidraw.
+    for iy in (y + 1)..y2 {
+        for ix in (x + 1)..x2 {
+            buf.put_raw(ix, iy, 32u32, color)
+        }
+    }
+    buf.add_conn(x, y, CONN_S | CONN_E, color, rounded, mode)
+    buf.add_conn(x2, y, CONN_S | CONN_W, color, rounded, mode)
+    buf.add_conn(x, y2, CONN_N | CONN_E, color, rounded, mode)
+    buf.add_conn(x2, y2, CONN_N | CONN_W, color, rounded, mode)
+    for ix in (x + 1)..x2 {
+        buf.add_conn(ix, y, CONN_W | CONN_E, color, false, mode)
+        buf.add_conn(ix, y2, CONN_W | CONN_E, color, false, mode)
+    }
+    for iy in (y + 1)..y2 {
+        buf.add_conn(x, iy, CONN_N | CONN_S, color, false, mode)
+        buf.add_conn(x2, iy, CONN_N | CONN_S, color, false, mode)
+    }
+    draw_text_centered(mut buf, x + w / 2, y + h / 2, w - 2, h - 2, label, color)
+}
+
+priv fn draw_diamond(mut buf: CellBuf, x: i64, y: i64, w: i64, h: i64, label: str, color: u8, mode: Charset) {
+    let rx = max_i64(1, (w - 1) / 2)
+    let ry = max_i64(1, (h - 1) / 2)
+    let cx = x + rx
+    let cy = y + ry
+    let is_ascii = mode is Charset.Ascii
+    let top_ch = if is_ascii { 0x5eu32 } else { 0x25c7u32 } // '^' or '◇'
+    let bot_ch = if is_ascii { 0x76u32 } else { 0x25c7u32 } // 'v' or '◇'
+    let side_ch = if is_ascii { 0x2bu32 } else { 0x25c7u32 } // '+' or '◇'
+    let slash = 0x2fu32     // '/'
+    let bslash = 0x5cu32    // '\'
+    for row in 0i64..(ry * 2 + 1) {
+        let dy = abs_i64(row - ry)
+        let span = if ry == 0 { rx } else { (rx * (ry - dy)) / ry }
+        let sy = y + row
+        if span == 0 {
+            if row == 0 {
+                buf.put_raw(cx, sy, top_ch, color)
+            } else {
+                buf.put_raw(cx, sy, bot_ch, color)
+            }
+        } else {
+            let lx = cx - span
+            let rxx = cx + span
+            for ix in (lx + 1)..rxx {
+                buf.put_raw(ix, sy, 32u32, color)
+            }
+            if row == ry {
+                buf.put_raw(lx, sy, side_ch, color)
+                buf.put_raw(rxx, sy, side_ch, color)
+            } else if row < ry {
+                buf.put_raw(lx, sy, slash, color)
+                buf.put_raw(rxx, sy, bslash, color)
+            } else {
+                buf.put_raw(lx, sy, bslash, color)
+                buf.put_raw(rxx, sy, slash, color)
+            }
+        }
+    }
+    draw_text_centered(mut buf, cx, cy, max_i64(1, rx * 2 - 3), max_i64(1, ry * 2 - 1), label, color)
+}
+
+priv fn arrowhead_glyph(dx: i64, dy: i64, mode: Charset) -> u32 {
+    let is_ascii = mode is Charset.Ascii
+    if abs_i64(dx) >= abs_i64(dy) {
+        if dx >= 0 {
+            if is_ascii { 0x3eu32 } else { 0x25b6u32 } // '>' or '▶'
+        } else {
+            if is_ascii { 0x3cu32 } else { 0x25c0u32 } // '<' or '◀'
+        }
+    } else {
+        if dy >= 0 {
+            if is_ascii { 0x76u32 } else { 0x25bcu32 } // 'v' or '▼'
+        } else {
+            if is_ascii { 0x5eu32 } else { 0x25b2u32 } // '^' or '▲'
+        }
+    }
+}
+
+priv fn draw_ortho_h(mut buf: CellBuf, x1: i64, x2: i64, y: i64, color: u8, mode: Charset) {
+    let lo = min_i64(x1, x2)
+    let hi = max_i64(x1, x2)
+    if lo == hi { return }
+    buf.add_conn(lo, y, CONN_E, color, false, mode)
+    buf.add_conn(hi, y, CONN_W, color, false, mode)
+    for ix in (lo + 1)..hi {
+        buf.add_conn(ix, y, CONN_W | CONN_E, color, false, mode)
+    }
+}
+
+priv fn draw_ortho_v(mut buf: CellBuf, x: i64, y1: i64, y2: i64, color: u8, mode: Charset) {
+    let lo = min_i64(y1, y2)
+    let hi = max_i64(y1, y2)
+    if lo == hi { return }
+    buf.add_conn(x, lo, CONN_S, color, false, mode)
+    buf.add_conn(x, hi, CONN_N, color, false, mode)
+    for iy in (lo + 1)..hi {
+        buf.add_conn(x, iy, CONN_N | CONN_S, color, false, mode)
+    }
+}
+
+priv fn draw_diag_line(mut buf: CellBuf, x1: i64, y1: i64, x2: i64, y2: i64, color: u8, mode: Charset) {
+    let dx = abs_i64(x2 - x1)
+    let dy = -abs_i64(y2 - y1)
+    let sx = if x1 < x2 { 1i64 } else { -1i64 }
+    let sy = if y1 < y2 { 1i64 } else { -1i64 }
+    let err = dx + dy
+    let cx = x1
+    let cy = y1
+    let glyph = if dx == 0 {
+        if mode is Charset.Ascii { 0x7cu32 } else { 0x2502u32 }
+    } else if dy == 0 {
+        if mode is Charset.Ascii { 0x2du32 } else { 0x2500u32 }
+    } else if (x2 - x1) * (y2 - y1) > 0 {
+        0x5cu32 // '\'
+    } else {
+        0x2fu32 // '/'
+    }
+    loop {
+        buf.put_raw(cx, cy, glyph, color)
+        if cx == x2 && cy == y2 { break }
+        let e2 = err * 2
+        if e2 >= dy {
+            err += dy
+            cx += sx
+        }
+        if e2 <= dx {
+            err += dx
+            cy += sy
+        }
+    }
+}
+
+priv fn draw_line_shape(mut buf: CellBuf, x1: i64, y1: i64, x2: i64, y2: i64, arrow: bool, orthogonal: bool, color: u8, mode: Charset) {
+    if orthogonal {
+        if x1 == x2 {
+            draw_ortho_v(mut buf, x1, y1, y2, color, mode)
+            if arrow && y1 != y2 {
+                buf.put_raw(x2, y2, arrowhead_glyph(0, y2 - y1, mode), color)
+            }
+        } else if y1 == y2 {
+            draw_ortho_h(mut buf, x1, x2, y1, color, mode)
+            if arrow && x1 != x2 {
+                buf.put_raw(x2, y2, arrowhead_glyph(x2 - x1, 0, mode), color)
+            }
+        } else {
+            draw_ortho_h(mut buf, x1, x2, y1, color, mode)
+            draw_ortho_v(mut buf, x2, y1, y2, color, mode)
+            if arrow {
+                buf.put_raw(x2, y2, arrowhead_glyph(0, y2 - y1, mode), color)
+            }
+        }
+    } else {
+        draw_diag_line(mut buf, x1, y1, x2, y2, color, mode)
+        if arrow && (x1 != x2 || y1 != y2) {
+            buf.put_raw(x2, y2, arrowhead_glyph(x2 - x1, y2 - y1, mode), color)
+        }
+    }
+}
+
+pub fn render_shape(mut buf: CellBuf, s: Shape, ox: i64, oy: i64, override_mode: Option<Charset>) {
+    match s.kind {
+        ShapeKind.Rect { x, y, w, h, label, charset } => {
+            let mode = effective_mode(charset, override_mode)
+            draw_rect(mut buf, x - ox, y - oy, w, h, label, s.color, mode)
+        },
+        ShapeKind.Diamond { x, y, w, h, label, charset } => {
+            let mode = effective_mode(charset, override_mode)
+            draw_diamond(mut buf, x - ox, y - oy, w, h, label, s.color, mode)
+        },
+        ShapeKind.Text { x, y, text } => {
+            draw_text_left(mut buf, x - ox, y - oy, text, s.color)
+        },
+        ShapeKind.Line { x1, y1, x2, y2, arrow, orthogonal } => {
+            let mode = effective_mode(Charset.Unicode, override_mode)
+            draw_line_shape(mut buf, x1 - ox, y1 - oy, x2 - ox, y2 - oy, arrow, orthogonal, s.color, mode)
+        },
+        ShapeKind.Stroke { points } => {
+            let mode = effective_mode(Charset.Unicode, override_mode)
+            let n = points.len()
+            if n == 0u64 { return }
+            if n == 1u64 {
+                put_braille_dot(mut buf, points[0].x, points[0].y, ox, oy, s.color, mode)
+                return
+            }
+            for i in 0u64..(n - 1u64) {
+                draw_braille_segment(mut buf, points[i].x, points[i].y, points[i + 1u64].x, points[i + 1u64].y, ox, oy, s.color, mode)
+            }
+        },
+    }
+}
+
+pub fn render_document(doc: Document, ox: i64, oy: i64, w: u64, h: u64, override_mode: Option<Charset>) -> CellBuf {
+    let buf = CellBuf.new(w, h)
+    for s in doc.shapes {
+        render_shape(mut buf, s, ox, oy, override_mode)
+    }
+    buf
+}
+
+pub fn palette_color(idx: u8, fallback: terminal.Color) -> terminal.Color {
+    match idx % COLOR_COUNT {
+        0 => fallback,
+        1 => terminal.Color.Rgb { r: 122u8, g: 162u8, b: 247u8 }, // blue
+        2 => terminal.Color.Rgb { r: 158u8, g: 206u8, b: 106u8 }, // green
+        3 => terminal.Color.Rgb { r: 224u8, g: 175u8, b: 104u8 }, // yellow
+        4 => terminal.Color.Rgb { r: 247u8, g: 118u8, b: 142u8 }, // red
+        5 => terminal.Color.Rgb { r: 187u8, g: 154u8, b: 247u8 }, // magenta
+        _ => terminal.Color.Rgb { r: 125u8, g: 207u8, b: 255u8 }, // cyan
+    }
+}
+
+pub fn paint_cellbuf(buf: CellBuf, mut g: terminal.Grid, x0: u64, y0: u64, area_w: u64, area_h: u64, fg: terminal.Color, bg: terminal.Color) {
+    let max_w = min_i64(buf.w.to_i64(), area_w.to_i64()).to_u64()
+    let max_h = min_i64(buf.h.to_i64(), area_h.to_i64()).to_u64()
+    for row in 0u64..max_h {
+        let base = row * buf.w
+        for col in 0u64..max_w {
+            let idx = base + col
+            let scalar = buf.glyphs[idx]
+            if scalar != 32u32 {
+                let c = palette_color(buf.colors[idx], fg)
+                let st = terminal.Style { fg: c, bg, attr: terminal.ATTR_NONE }
+                if std.text.Char.check(scalar) is .Some(ch) {
+                    terminal.put_char(mut g, x0 + col, y0 + row, ch, st)
+                }
+            }
+        }
+    }
+}
+
+test "render box and orthogonal arrow with junction" {
+    let doc = Document.new()
+    let _ = doc.add_shape(ShapeKind.Rect { x: 0, y: 0, w: 9, h: 3, label: "A", charset: Charset.Unicode })
+    let _ = doc.add_shape(ShapeKind.Line { x1: 8, y1: 1, x2: 14, y2: 1, arrow: true, orthogonal: true })
+    let _ = doc.add_shape(ShapeKind.Rect { x: 15, y: 0, w: 9, h: 3, label: "B", charset: Charset.Unicode })
+    let buf = render_document(doc, 0, 0, 25u64, 3u64, .None)
+    // Right border of box A joins horizontal line -> '├' (0x251c)
+    assert buf.glyphs[1u64 * 25u64 + 8u64] == 0x251cu32
+    // Arrowhead at (14, 1) -> '▶' (0x25b6)
+    assert buf.glyphs[1u64 * 25u64 + 14u64] == 0x25b6u32
+    // Label 'A' centered at (4, 1)
+    assert buf.glyphs[1u64 * 25u64 + 4u64] == 0x41u32
+}
+
+test "render braille freehand stroke" {
+    let doc = Document.new()
+    let pts: Vec<Dot> = [Dot { x: 0, y: 0 }, Dot { x: 1, y: 3 }]
+    let _ = doc.add_shape(ShapeKind.Stroke { points: move pts })
+    let buf = render_document(doc, 0, 0, 4u64, 2u64, .None)
+    let g = buf.glyphs[0]
+    assert g >= BRAILLE_BASE && g <= BRAILLE_MAX
+    assert g != BRAILLE_BASE
+    // ASCII fallback produces printable non-space glyph
+    let abuf = render_document(doc, 0, 0, 4u64, 2u64, .Some(Charset.Ascii))
+    assert abuf.glyphs[0] != 32u32 && abuf.glyphs[0] < 128u32
+}
