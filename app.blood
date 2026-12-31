@@ -19,6 +19,9 @@ pub enum AppMsg {
     CopyUnicode,
     CopyAscii,
     BrowserSelect { idx: u64 },
+    ConfirmQuitYes,
+    ConfirmQuitNo,
+    SaveAndQuit,
 }
 
 @derive(std.Eq, std.Show, Copy)
@@ -39,6 +42,7 @@ pub enum InputMode {
     Prompt { kind: PromptKind },
     Browser,
     Help,
+    ConfirmQuit,
 }
 
 @derive(std.Eq, std.Show, Copy)
@@ -349,6 +353,24 @@ pub fn apply_msg(mut state: AppState, msg: AppMsg) needs { std.sys.Fs } {
         AppMsg.CopyUnicode => queue_copy(mut state, Charset.Unicode),
         AppMsg.CopyAscii => queue_copy(mut state, Charset.Ascii),
         AppMsg.BrowserSelect { idx } => activate_browser_entry(mut state, idx),
+        AppMsg.ConfirmQuitYes => state.quit = true,
+        AppMsg.ConfirmQuitNo => {
+            state.mode = InputMode.Normal
+            state.status = "Exit cancelled"
+        },
+        AppMsg.SaveAndQuit => {
+            if state.has_file {
+                let p = state.file_path.clone()
+                save_current_file(mut state, p)
+                if !state.doc.dirty {
+                    state.quit = true
+                }
+            } else {
+                state.edit_buf = default_path_for(state, PromptKind.SaveJson)
+                state.mode = InputMode.Prompt { kind: PromptKind.SaveJson }
+                state.status = "Enter filename to save before quitting"
+            }
+        },
     }
 }
 
@@ -556,7 +578,10 @@ priv fn handle_normal_key(mut state: AppState, code: u32, mods: u8) needs { std.
     }
 
     match code {
-        0x71u32 => state.quit = true, // q
+        0x71u32 => { // q -> confirm quit
+            state.mode = InputMode.ConfirmQuit
+            state.status = if state.doc.dirty { "Unsaved changes — quit? (y/n/s)" } else { "Quit vein? (y/n)" }
+        },
         0x3fu32 => apply_msg(mut state, AppMsg.ToggleHelp), // ?
         0x31u32 => apply_msg(mut state, AppMsg.PickTool { tool: Tool.Select }),
         0x32u32 => apply_msg(mut state, AppMsg.PickTool { tool: Tool.Box }),
@@ -805,8 +830,28 @@ priv fn handle_welcome_key(mut state: AppState, code: u32, mods: u8) needs { std
         state.mode = InputMode.Help
         return
     }
-    if code == 0x71u32 { // q -> quit
+    if code == 0x71u32 { // q -> confirm quit
+        state.mode = InputMode.ConfirmQuit
+        state.status = "Quit vein? (y/n)"
+    }
+}
+
+priv fn handle_confirm_quit_key(mut state: AppState, code: u32, mods: u8) needs { std.sys.Fs } {
+    if (mods & terminal.MOD_CTRL) != 0u8 && code == 0x63u32 {
         state.quit = true
+        return
+    }
+    if code == 0x79u32 || code == 0x59u32 || code == terminal.KEY_ENTER {
+        state.quit = true
+        return
+    }
+    if code == 0x6eu32 || code == 0x4eu32 || code == terminal.KEY_ESCAPE {
+        state.mode = InputMode.Normal
+        state.status = "Exit cancelled"
+        return
+    }
+    if state.doc.dirty && (code == 0x73u32 || code == 0x53u32) {
+        apply_msg(mut state, AppMsg.SaveAndQuit)
     }
 }
 
@@ -817,6 +862,7 @@ pub fn handle_event(mut state: AppState, ev: terminal.Event) needs { std.sys.Fs 
             match state.mode {
                 InputMode.Normal => handle_normal_key(mut state, code, mods),
                 InputMode.Welcome => handle_welcome_key(mut state, code, mods),
+                InputMode.ConfirmQuit => handle_confirm_quit_key(mut state, code, mods),
                 InputMode.Help => {
                     if code == terminal.KEY_ESCAPE || code == 0x3fu32 || code == 0x71u32 || code == terminal.KEY_ENTER {
                         state.mode = InputMode.Normal
@@ -939,6 +985,7 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                 InputMode.Prompt { kind: _ } => "  FILE  ",
                 InputMode.Browser => "  OPEN  ",
                 InputMode.Help => "  HELP  ",
+                InputMode.ConfirmQuit => "  QUIT  ",
             }
             v.text(mode_txt, tui.TextOptions { foreground: th.base, background: th.accent.foreground, bold: true })
             let shape_word = if state.doc.shapes.len() == 1u64 { "shape" } else { "shapes" }
@@ -1031,6 +1078,49 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                 v.text("  u / r      Undo / Redo  ·  y / Y  Copy Unicode / ASCII", tui.TextOptions { foreground: th.text.foreground })
                 v.text("  ^N ^O ^S   New file  ·  Open folder  ·  Save atomically", tui.TextOptions { foreground: th.text.foreground })
                 v.text("  ? / Esc    Full help  ·  Dismiss and start drawing", tui.TextOptions { foreground: th.quiet.foreground })
+            }
+        },
+        InputMode.ConfirmQuit => {
+            v.overlay("quit-modal", tui.Overlay {
+                width: .Fixed { cells: 56u16 },
+                height: .Hug,
+                background: th.overlay,
+                border: .Rounded,
+                border_color: th.border_focus,
+                padding: tui.Insets.xy(3, 1),
+                gap: 0u8,
+                anchor: .Center,
+            }) { mut v =>
+                v.text("◆  Quit vein?", tui.TextOptions { foreground: th.title.foreground, bold: true })
+                v.text("", tui.TextOptions {})
+                if state.doc.dirty {
+                    v.text_untrusted("Unsaved changes in ${basename_of(state.file_path)}.", tui.TextOptions { foreground: th.warn.foreground, bold: true })
+                    v.text("Are you sure you want to exit without saving?", tui.TextOptions { foreground: th.quiet.foreground })
+                } else {
+                    v.text("Are you sure you want to exit vein?", tui.TextOptions { foreground: th.text.foreground })
+                }
+                v.text("", tui.TextOptions {})
+                v.row(tui.Box { width: .Fill, height: .Fixed { cells: 1u16 }, align: .Center, gap: 2u8 }) { mut v =>
+                    v.button("q-yes", "Yes, Quit (y)", AppMsg.ConfirmQuitYes, tui.ButtonOptions {
+                        foreground: ui.tokens.PackedColor.hex(0xffffffu32),
+                        background: th.accent.foreground,
+                        bold: true,
+                        padding: tui.Insets.x(2),
+                    })
+                    if state.doc.dirty {
+                        v.button("q-save", "Save & Quit (s)", AppMsg.SaveAndQuit, tui.ButtonOptions {
+                            foreground: th.title.foreground,
+                            background: th.selected,
+                            bold: true,
+                            padding: tui.Insets.x(2),
+                        })
+                    }
+                    v.button("q-no", "No, Stay (n)", AppMsg.ConfirmQuitNo, tui.ButtonOptions {
+                        foreground: th.text.foreground,
+                        background: th.raised,
+                        padding: tui.Insets.x(2),
+                    })
+                }
             }
         },
         InputMode.EditText => {
@@ -1373,4 +1463,26 @@ test "welcome modal displays new file open folder profile and keybinds" {
     assert text.contains("Quick Keybinds") && text.contains("1-7") && text.contains("Profile:")
     assert text.contains("Arrow, Pencil") && text.contains("start drawing")
     assert !text.contains("…")
+}
+
+test "q opens quit confirmation modal and n cancels" {
+    provide { std.sys.MemFs } {
+        let doc = Document.new()
+        let _ = doc.add_shape(ShapeKind.Rect { x: 1, y: 1, w: 8, h: 3, label: "x", charset: Charset.Rounded })
+        let state = AppState.new(move doc, "unsaved.vein.json")
+        handle_event(mut state, terminal.Event.Key { code: 0x71u32, mods: 0u8, kind: terminal.KEY_PRESS })
+        assert state.mode is InputMode.ConfirmQuit && !state.quit
+        let caps = terminal.caps_for("xterm-256color", "truecolor", .None, .None)
+        let rt = tui.Runtime.new<AppMsg>(120u16, 24u16, ui.tokens.Theme.Dark, caps, tui.RunConfig {})
+        rt.set_theme(vein_theme())
+        let _ = rt.render_with_canvas(0u64, { mut v => draw_app(state, mut v) }, { d, l, mut g => paint_board(state, d, l, mut g) })
+        let text = rt.capture_text()
+        assert text.contains("Quit vein?") && text.contains("Unsaved changes")
+        assert text.contains("Yes, Quit") && text.contains("Save & Quit") && text.contains("No, Stay")
+        handle_event(mut state, terminal.Event.Key { code: 0x6eu32, mods: 0u8, kind: terminal.KEY_PRESS })
+        assert state.mode is InputMode.Normal && !state.quit
+        handle_event(mut state, terminal.Event.Key { code: 0x71u32, mods: 0u8, kind: terminal.KEY_PRESS })
+        handle_event(mut state, terminal.Event.Key { code: 0x79u32, mods: 0u8, kind: terminal.KEY_PRESS })
+        assert state.quit
+    }
 }
