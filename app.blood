@@ -27,6 +27,9 @@ pub enum AppMsg {
     ConfirmQuitYes,
     ConfirmQuitNo,
     SaveAndQuit,
+    ConfirmOpenSave,
+    ConfirmOpenDiscard,
+    ConfirmOpenCancel,
     SendToBack,
     BringToFront,
 }
@@ -54,6 +57,7 @@ pub enum InputMode {
     Browser,
     Help,
     ConfirmQuit,
+    ConfirmOpen,
 }
 
 @derive(std.Eq, std.Show, Copy)
@@ -87,6 +91,8 @@ pub struct AppState {
     pub profile_idx: u64 = 0u64,
     pub settings_idx: u64 = 0u64,
     pub quit_idx: u64 = 0u64,
+    pub open_confirm_idx: u64 = 0u64,
+    pub pending_open_path: str = "",
     pub rebinding: Option<u64> = .None,
     pub config: VeinConfig = VeinConfig.defaults(),
     pub config_path: str = "vein.config.json",
@@ -325,6 +331,11 @@ priv fn activate_browser_entry(mut state: AppState, idx: u64) needs { std.sys.Fs
     let entry = state.browser_entries[idx].clone()
     if entry.is_dir {
         open_folder_browser(mut state, entry.path)
+    } else if state.doc.dirty {
+        state.pending_open_path = entry.path.clone()
+        state.open_confirm_idx = 0u64
+        state.mode = InputMode.ConfirmOpen
+        state.status = "Unsaved changes — save before opening?"
     } else {
         open_diagram_file(mut state, entry.path)
     }
@@ -417,6 +428,31 @@ pub fn apply_msg(mut state: AppState, msg: AppMsg) needs { std.sys.Fs } {
             state.mode = InputMode.Normal
             state.status = "Exit cancelled"
         },
+        AppMsg.ConfirmOpenSave => {
+            let target = state.pending_open_path.clone()
+            if state.has_file {
+                let p = state.file_path.clone()
+                save_current_file(mut state, p)
+                if !state.doc.dirty {
+                    state.pending_open_path = ""
+                    open_diagram_file(mut state, target)
+                }
+            } else {
+                state.edit_buf = default_path_for(state, PromptKind.SaveJson)
+                state.mode = InputMode.Prompt { kind: PromptKind.SaveJson }
+                state.status = "Save current diagram first (Ctrl+O after saving)"
+            }
+        },
+        AppMsg.ConfirmOpenDiscard => {
+            let target = state.pending_open_path.clone()
+            state.pending_open_path = ""
+            open_diagram_file(mut state, target)
+        },
+        AppMsg.ConfirmOpenCancel => {
+            state.pending_open_path = ""
+            state.mode = InputMode.Browser
+            state.status = "Cancelled opening file"
+        },
         AppMsg.SendToBack => {
             state.status = if state.doc.send_to_back() { "Sent selection to back" } else { "Already at back" }
         },
@@ -477,6 +513,11 @@ priv fn execute_prompt(mut state: AppState, kind: PromptKind) needs { std.sys.Fs
         PromptKind.LoadJson => {
             if is_dir_path(path) {
                 open_folder_browser(mut state, path)
+            } else if state.doc.dirty {
+                state.pending_open_path = path.clone()
+                state.open_confirm_idx = 0u64
+                state.mode = InputMode.ConfirmOpen
+                state.status = "Unsaved changes — save before opening?"
             } else {
                 open_diagram_file(mut state, path)
             }
@@ -1244,6 +1285,30 @@ priv fn handle_confirm_quit_key(mut state: AppState, code: u32, mods: u8) needs 
     }
 }
 
+priv fn handle_confirm_open_key(mut state: AppState, code: u32) needs { std.sys.Fs } {
+    if code == terminal.KEY_DOWN || code == terminal.KEY_RIGHT || code == 0x6au32 || code == 0x6cu32 {
+        state.open_confirm_idx = (state.open_confirm_idx + 1u64) % 3u64
+        return
+    }
+    if code == terminal.KEY_UP || code == terminal.KEY_LEFT || code == 0x6bu32 || code == 0x68u32 {
+        state.open_confirm_idx = if state.open_confirm_idx == 0u64 { 2u64 } else { state.open_confirm_idx - 1u64 }
+        return
+    }
+    if code == terminal.KEY_ENTER || code == 0x20u32 {
+        if state.open_confirm_idx == 0u64 {
+            apply_msg(mut state, AppMsg.ConfirmOpenSave)
+        } else if state.open_confirm_idx == 1u64 {
+            apply_msg(mut state, AppMsg.ConfirmOpenDiscard)
+        } else {
+            apply_msg(mut state, AppMsg.ConfirmOpenCancel)
+        }
+        return
+    }
+    if code == 0x73u32 || code == 0x53u32 { apply_msg(mut state, AppMsg.ConfirmOpenSave); return }
+    if code == 0x79u32 || code == 0x59u32 || code == 0x64u32 { apply_msg(mut state, AppMsg.ConfirmOpenDiscard); return }
+    if code == 0x6eu32 || code == 0x4eu32 || code == terminal.KEY_ESCAPE { apply_msg(mut state, AppMsg.ConfirmOpenCancel) }
+}
+
 pub fn handle_event(mut state: AppState, ev: terminal.Event) needs { std.sys.Fs, std.sys.Process } {
     match ev {
         terminal.Event.Key { code, mods, kind, key: _, us_key: _ } => {
@@ -1254,6 +1319,7 @@ pub fn handle_event(mut state: AppState, ev: terminal.Event) needs { std.sys.Fs,
                 InputMode.Profiles => handle_profiles_key(mut state, code),
                 InputMode.Settings => handle_settings_key(mut state, code, mods),
                 InputMode.ConfirmQuit => handle_confirm_quit_key(mut state, code, mods),
+                InputMode.ConfirmOpen => handle_confirm_open_key(mut state, code),
                 InputMode.Help => {
                     if code == 0x73u32 || code == 0x2cu32 {
                         state.rebinding = .None
@@ -1436,6 +1502,7 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                 InputMode.Browser => "  OPEN  ",
                 InputMode.Help => "  HELP  ",
                 InputMode.ConfirmQuit => "  QUIT  ",
+                InputMode.ConfirmOpen => "  OPEN  ",
             }
             v.text(mode_txt, tui.TextOptions { foreground: th.base, background: th.accent.foreground, bold: true })
             let shape_word = if state.doc.shapes.len() == 1u64 { "shape" } else { "shapes" }
@@ -1581,6 +1648,27 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                     menu_row(mut v, "q-no", "No, stay", "n", state.quit_idx == 1u64, th.text.foreground, th.faint.foreground, AppMsg.ConfirmQuitNo)
                 }
                 modal_footer(mut v, if state.doc.dirty { "↑↓←→ move · ↵ pick · y/s/n" } else { "↑↓←→ move · ↵ pick · y/n" })
+            }
+        },
+        InputMode.ConfirmOpen => {
+            v.overlay("open-confirm-modal", tui.Overlay {
+                width: .Fixed { cells: 56u16 },
+                height: .Hug,
+                background: th.overlay,
+                border: .Rounded,
+                border_color: th.border_focus,
+                padding: tui.Insets.xy(3, 1),
+                gap: 0u8,
+                anchor: .Center,
+            }) { mut v =>
+                modal_header(mut v, "◆  Unsaved changes", "")
+                v.text_untrusted("Open ${basename_of(state.pending_open_path)}?", tui.TextOptions { foreground: th.text.foreground, bold: true })
+                v.text_untrusted("Changes in ${basename_of(state.file_path)} are not saved.", tui.TextOptions { foreground: th.warn.foreground })
+                v.text("", tui.TextOptions {})
+                menu_row(mut v, "oc-save", "Save & open", "s", state.open_confirm_idx == 0u64, th.title.foreground, th.faint.foreground, AppMsg.ConfirmOpenSave)
+                menu_row(mut v, "oc-disc", "Discard & open", "y", state.open_confirm_idx == 1u64, th.text.foreground, th.faint.foreground, AppMsg.ConfirmOpenDiscard)
+                menu_row(mut v, "oc-canc", "Cancel", "n", state.open_confirm_idx == 2u64, th.text.foreground, th.faint.foreground, AppMsg.ConfirmOpenCancel)
+                modal_footer(mut v, "↑↓←→ move · ↵ pick · s/y/n")
             }
         },
         InputMode.EditText => {
@@ -2121,5 +2209,24 @@ test "menus navigate with up down left right arrow keys" {
         assert state.quit_idx == 1u64
         handle_event(mut state, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS })
         assert state.mode is InputMode.Normal && !state.quit
+    }
+}
+
+test "opening file while dirty warns with confirm open modal" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.write_atomic("other.vein.json", std.bytes.of_str("{\"version\":1,\"shapes\":[]}"))?
+        let doc = Document.new()
+        let _ = doc.add_shape(ShapeKind.Rect { x: 1, y: 1, w: 6, h: 3, label: "a", charset: Charset.Rounded })
+        let state = AppState.new(move doc, "cur.vein.json")
+        state.has_file = true
+        state.browser_entries = [BrowserEntry { name: "other.vein.json", path: "other.vein.json", is_dir: false }]
+        state.browser_idx = 0u64
+        state.mode = InputMode.Browser
+        handle_event(mut state, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS })
+        assert state.mode is InputMode.ConfirmOpen
+        handle_event(mut state, terminal.Event.Key { code: 0x73u32, mods: 0u8, kind: terminal.KEY_PRESS }) // s -> save & open
+        assert state.mode is InputMode.Normal && state.file_path == "other.vein.json"
+        let saved = load_json(std.sys.Fs.read_text("cur.vein.json")?)?
+        assert saved.shapes.len() == 1u64
     }
 }
