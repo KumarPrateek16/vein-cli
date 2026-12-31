@@ -68,7 +68,7 @@ pub fn Document.apply_profile(mut doc: Document, p: Profile) -> Tool {
             doc.charset = Charset.Rounded
             doc.orthogonal = true
             doc.grid_on = true
-            doc.color = 1u8 // blue
+            doc.color = 0u8 // bone white on obsidian/crimson theme
             Tool.Box
         },
         Profile.Ascii => {
@@ -134,7 +134,7 @@ pub struct Document {
     pub grid_on: bool = true,
     pub charset: Charset = Charset.Rounded,
     pub orthogonal: bool = true,
-    pub color: u8 = 1u8,
+    pub color: u8 = 0u8,
     pub profile: Profile = Profile.Architecture,
     pub dirty: bool = false,
     priv undo_stack: Vec<Vec<Shape>> = [],

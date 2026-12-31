@@ -76,6 +76,29 @@ pub struct AppState {
     pub quit: bool = false,
 }
 
+pub fn vein_theme() -> tui.Theme {
+    tui.Theme {
+        sunken: ui.tokens.PackedColor.hex(0x050405u32),
+        base: ui.tokens.PackedColor.hex(0x0a0809u32),
+        raised: ui.tokens.PackedColor.hex(0x130e10u32),
+        overlay: ui.tokens.PackedColor.hex(0x110c0eu32),
+        selected: ui.tokens.PackedColor.hex(0x3b1118u32),
+        text: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xeae3e5u32), attributes: 0u16 },
+        title: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xff5260u32), attributes: ui.tokens.ATTR_BOLD },
+        quiet: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0x9e8f93u32), attributes: 0u16 },
+        faint: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0x635559u32), attributes: 0u16 },
+        accent: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xe63946u32), attributes: 0u16 },
+        link: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xff6b77u32), attributes: 0u16 },
+        ok: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xe63946u32), attributes: 0u16 },
+        warn: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xff8088u32), attributes: 0u16 },
+        danger: tui.InkPen { foreground: ui.tokens.PackedColor.hex(0xff2a3cu32), attributes: 0u16 },
+        border: ui.tokens.PackedColor.hex(0x3a1c21u32),
+        border_focus: ui.tokens.PackedColor.hex(0xe63946u32),
+        depth: std.sys.ColorDepth.Truecolor,
+        mode: ui.tokens.Theme.Dark,
+    }
+}
+
 pub fn AppState.new(move doc: Document, path: str) -> AppState {
     let profile = doc.profile
     AppState {
@@ -845,12 +868,12 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
             align: .Center,
             padding: tui.Insets.x(1),
         }) { mut v =>
-            v.text("◆ vein", tui.TextOptions { foreground: th.accent.foreground, bold: true })
-            v.text("  │ ", tui.TextOptions { foreground: th.faint.foreground })
-            draw_header_action(mut v, "btn-new", "+ New", AppMsg.NewFile, th.ok.foreground, th.raised, true)
-            draw_header_action(mut v, "btn-open", "▤ Open", AppMsg.OpenFolder, th.text.foreground, th.raised, false)
+            v.text("◆ vein", tui.TextOptions { foreground: th.title.foreground, bold: true })
+            v.text("  │ ", tui.TextOptions { foreground: th.border })
+            draw_header_action(mut v, "btn-new", "+  New", AppMsg.NewFile, th.title.foreground, th.raised, true)
+            draw_header_action(mut v, "btn-open", "▤  Open", AppMsg.OpenFolder, th.text.foreground, th.raised, false)
             let save_fg = if state.doc.dirty { th.warn.foreground } else { th.text.foreground }
-            let save_lbl = if state.doc.dirty { "↓ Save*" } else { "↓ Save" }
+            let save_lbl = if state.doc.dirty { "↓  Save*" } else { "↓  Save" }
             draw_header_action(mut v, "btn-save", save_lbl, AppMsg.SaveFile, save_fg, th.raised, state.doc.dirty)
             v.spacer(tui.Sizing.Fill, tui.Sizing.fixed(1u16))
             let file_lbl = if state.doc.dirty {
@@ -863,7 +886,7 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                 bold: state.doc.dirty,
             })
             v.text("  ", tui.TextOptions {})
-            draw_header_action(mut v, "btn-profile", "Profile: ${profile_name(state.profile)}", AppMsg.CycleProfile, th.accent.foreground, th.selected, true)
+            draw_header_action(mut v, "btn-profile", "Profile: ${profile_name(state.profile)}", AppMsg.CycleProfile, th.title.foreground, th.selected, true)
             v.text(" ", tui.TextOptions {})
             draw_header_action(mut v, "btn-help", "? Help", AppMsg.ToggleHelp, th.text.foreground, th.raised, false)
         }
@@ -932,7 +955,7 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
             align: .Center,
             padding: tui.Insets.x(1),
         }) { mut v =>
-            v.text("Space/Drag Draw  ·  i Label  ·  d Delete  ·  u/r Undo/Redo  ·  p Profile  ·  y Copy  ·  ^S Save  ·  ^O Open  ·  ^N New  ·  ? Help  ·  q Quit", tui.TextOptions { foreground: th.faint.foreground })
+            v.text("Space/Drag Draw · i Label · d Del · u/r Undo/Redo · p Profile · y Copy · ^S Save · ^O Open · ^N New · ? Help · q Quit", tui.TextOptions { foreground: th.faint.foreground })
         }
     }
 
@@ -940,7 +963,7 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
     match state.mode {
         InputMode.Welcome => {
             v.overlay("welcome-modal", tui.Overlay {
-                width: .Fixed { cells: 66u16 },
+                width: .Fixed { cells: 74u16 },
                 height: .Hug,
                 background: th.overlay,
                 border: .Rounded,
@@ -949,20 +972,20 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                 gap: 0u8,
                 anchor: .Center,
             }) { mut v =>
-                v.text("◆ vein — ASCII & Unicode Diagramming Studio", tui.TextOptions { foreground: th.accent.foreground, bold: true })
-                v.text("Pick a starting action or press Esc to sketch right away.", tui.TextOptions { foreground: th.quiet.foreground })
+                v.text("◆  vein — ASCII & Unicode Diagramming Studio", tui.TextOptions { foreground: th.title.foreground, bold: true })
+                v.text("Start a new diagram, open a folder, or press Esc to draw.", tui.TextOptions { foreground: th.quiet.foreground })
                 v.text("", tui.TextOptions {})
                 v.row(tui.Box { width: .Fill, height: .Fixed { cells: 3u16 }, align: .Center, gap: 2u8 }) { mut v =>
                     v.button("w-new", "+  New File (n)", AppMsg.NewFile, tui.ButtonOptions {
-                        foreground: th.base,
-                        background: th.ok.foreground,
+                        foreground: ui.tokens.PackedColor.hex(0xffffffu32),
+                        background: th.accent.foreground,
                         bold: true,
                         border: .Rounded,
-                        border_color: th.ok.foreground,
+                        border_color: th.accent.foreground,
                         padding: tui.Insets.x(2),
                     })
                     v.button("w-open", "▤  Open Folder (o)", AppMsg.OpenFolder, tui.ButtonOptions {
-                        foreground: th.accent.foreground,
+                        foreground: th.text.foreground,
                         background: th.selected,
                         bold: true,
                         border: .Rounded,
@@ -975,38 +998,39 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                     v.text("Profile:", tui.TextOptions { foreground: th.quiet.foreground })
                     let p_arch = state.profile == Profile.Architecture
                     v.button("wp-arch", "Arch", AppMsg.PickProfile { profile: Profile.Architecture }, tui.ButtonOptions {
-                        foreground: if p_arch { th.accent.foreground } else { th.text.foreground },
+                        foreground: if p_arch { th.title.foreground } else { th.text.foreground },
                         background: if p_arch { th.selected } else { th.overlay },
                         bold: p_arch, padding: tui.Insets.x(1),
                     })
                     let p_ascii = state.profile == Profile.Ascii
                     v.button("wp-ascii", "ASCII", AppMsg.PickProfile { profile: Profile.Ascii }, tui.ButtonOptions {
-                        foreground: if p_ascii { th.accent.foreground } else { th.text.foreground },
+                        foreground: if p_ascii { th.title.foreground } else { th.text.foreground },
                         background: if p_ascii { th.selected } else { th.overlay },
                         bold: p_ascii, padding: tui.Insets.x(1),
                     })
                     let p_flow = state.profile == Profile.Flowchart
                     v.button("wp-flow", "Flow", AppMsg.PickProfile { profile: Profile.Flowchart }, tui.ButtonOptions {
-                        foreground: if p_flow { th.accent.foreground } else { th.text.foreground },
+                        foreground: if p_flow { th.title.foreground } else { th.text.foreground },
                         background: if p_flow { th.selected } else { th.overlay },
                         bold: p_flow, padding: tui.Insets.x(1),
                     })
                     let p_sketch = state.profile == Profile.Sketch
                     v.button("wp-sketch", "Sketch", AppMsg.PickProfile { profile: Profile.Sketch }, tui.ButtonOptions {
-                        foreground: if p_sketch { th.accent.foreground } else { th.text.foreground },
+                        foreground: if p_sketch { th.title.foreground } else { th.text.foreground },
                         background: if p_sketch { th.selected } else { th.overlay },
                         bold: p_sketch, padding: tui.Insets.x(1),
                     })
                 }
                 v.text("", tui.TextOptions {})
                 v.divider(tui.DividerOptions { foreground: th.border, background: th.overlay, axis: .Horizontal })
-                v.text("Quick Keybinds", tui.TextOptions { foreground: th.accent.foreground, bold: true })
-                v.text("  1-7         Select / Box / Diamond / Text / Line / Arrow / Pencil", tui.TextOptions { foreground: th.text.foreground })
-                v.text("  Space/Drag  Draw shape or Braille stroke   ·   i  Edit label", tui.TextOptions { foreground: th.text.foreground })
-                v.text("  p           Switch profile (Arch / ASCII / Flow / Sketch)", tui.TextOptions { foreground: th.text.foreground })
-                v.text("  u / r       Undo / Redo   ·   y / Y  Copy Unicode / ASCII", tui.TextOptions { foreground: th.text.foreground })
-                v.text("  ^N/^O/^S    New file / Open folder / Save (.vein.json, atomic)", tui.TextOptions { foreground: th.text.foreground })
-                v.text("  ? / Esc     Full help / Dismiss welcome and start drawing", tui.TextOptions { foreground: th.quiet.foreground })
+                v.text("", tui.TextOptions {})
+                v.text("Quick Keybinds", tui.TextOptions { foreground: th.title.foreground, bold: true })
+                v.text("  1-7        Select, Box, Diamond, Text, Line, Arrow, Pencil", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  Space/Drag Draw shape or Braille stroke  ·  i  Edit label", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  p          Cycle profile (Arch / ASCII / Flow / Sketch)", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  u / r      Undo / Redo  ·  y / Y  Copy Unicode / ASCII", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  ^N ^O ^S   New file  ·  Open folder  ·  Save atomically", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  ? / Esc    Full help  ·  Dismiss and start drawing", tui.TextOptions { foreground: th.quiet.foreground })
             }
         },
         InputMode.EditText => {
@@ -1082,15 +1106,15 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
         },
         InputMode.Help => {
             v.overlay("help-modal", tui.Overlay {
-                width: .Fixed { cells: 62u16 },
+                width: .Fixed { cells: 72u16 },
                 height: .Hug,
                 background: th.overlay,
                 border: .Rounded,
                 border_color: th.border_focus,
-                padding: tui.Insets.xy(2, 1),
+                padding: tui.Insets.xy(3, 1),
                 anchor: .Center,
             }) { mut v =>
-                v.text("vein — Keyboard & Mouse Reference", tui.TextOptions { foreground: th.accent.foreground, bold: true })
+                v.text("◆  vein — Keyboard & Mouse Reference", tui.TextOptions { foreground: th.title.foreground, bold: true })
                 v.text("", tui.TextOptions {})
                 v.text("1-7       Select / Box / Diamond / Text / Line / Arrow / Pencil", tui.TextOptions { foreground: th.text.foreground })
                 v.text("Mouse     Drag to draw, move, resize corner; wheel to pan", tui.TextOptions { foreground: th.text.foreground })
@@ -1122,11 +1146,11 @@ pub fn paint_board(state: AppState, d: tui.engine.Decl, l: tui.engine.Laid, mut 
         let ax = area.x.to_u64()
         let ay = area.y.to_u64()
 
-        let bg = terminal.Color.Rgb { r: 17u8, g: 19u8, b: 24u8 }
-        let fg = terminal.Color.Rgb { r: 228u8, g: 228u8, b: 231u8 }
-        let grid_fg = terminal.Color.Rgb { r: 52u8, g: 59u8, b: 78u8 }
-        let accent = terminal.Color.Rgb { r: 122u8, g: 162u8, b: 247u8 }
-        let cursor_fg = terminal.Color.Rgb { r: 224u8, g: 175u8, b: 104u8 }
+        let bg = terminal.Color.Rgb { r: 10u8, g: 8u8, b: 9u8 }
+        let fg = terminal.Color.Rgb { r: 234u8, g: 227u8, b: 229u8 }
+        let grid_fg = terminal.Color.Rgb { r: 46u8, g: 26u8, b: 30u8 }
+        let accent = terminal.Color.Rgb { r: 230u8, g: 57u8, b: 70u8 }
+        let cursor_fg = terminal.Color.Rgb { r: 255u8, g: 82u8, b: 96u8 }
 
         // Clear board & optional dot grid
         let blank_st = terminal.Style { fg, bg, attr: terminal.ATTR_NONE }
@@ -1245,6 +1269,7 @@ pub fn run_tui(mut state: AppState) -> i32 needs { terminal.HostSys, terminal.Te
     let cols = if ws.ws_col > 0u16 { ws.ws_col } else { 100u16 }
     let rows = if ws.ws_row > 0u16 { ws.ws_row } else { 30u16 }
     let rt = tui.Runtime.new<AppMsg>(cols, rows, ui.tokens.Theme.Dark, caps, cfg)
+    rt.set_theme(vein_theme())
     rt.note_host_size(ws)
     let wch = terminal.WakeChannel.open()
     defer { terminal.WakeChannel.close(move wch) }
@@ -1311,7 +1336,7 @@ test "headless tui frame renders toolbar canvas and box" {
     let rt = tui.Runtime.new<AppMsg>(120u16, 20u16, ui.tokens.Theme.Dark, caps, tui.RunConfig {})
     let _ = rt.render_with_canvas(0u64, { mut v => draw_app(state, mut v) }, { d, l, mut g => paint_board(state, d, l, mut g) })
     let text = rt.capture_text()
-    assert text.contains("+ New") && text.contains("▤ Open") && text.contains("↓ Save")
+    assert text.contains("+  New") && text.contains("▤  Open") && text.contains("↓  Save")
     assert text.contains("1 Select") && text.contains("2 Box") && text.contains("7 Pencil")
     assert text.contains("┌──────────┐") && text.contains("vein") && text.contains("NORMAL")
     assert text.contains("demo.vein.json ●")
@@ -1339,10 +1364,13 @@ test "welcome modal displays new file open folder profile and keybinds" {
     let state = AppState.new(move doc, "untitled.vein.json")
     state.mode = InputMode.Welcome
     let caps = terminal.caps_for("xterm-256color", "truecolor", .None, .None)
-    let rt = tui.Runtime.new<AppMsg>(120u16, 26u16, ui.tokens.Theme.Dark, caps, tui.RunConfig {})
+    let rt = tui.Runtime.new<AppMsg>(120u16, 28u16, ui.tokens.Theme.Dark, caps, tui.RunConfig {})
+    rt.set_theme(vein_theme())
     let _ = rt.render_with_canvas(0u64, { mut v => draw_app(state, mut v) }, { d, l, mut g => paint_board(state, d, l, mut g) })
     let text = rt.capture_text()
     assert text.contains("START")
     assert text.contains("New File") && text.contains("Open Folder")
     assert text.contains("Quick Keybinds") && text.contains("1-7") && text.contains("Profile:")
+    assert text.contains("Arrow, Pencil") && text.contains("start drawing")
+    assert !text.contains("…")
 }
