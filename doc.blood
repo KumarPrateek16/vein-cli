@@ -62,6 +62,7 @@ pub fn cycle_profile(p: Profile) -> Profile {
 }
 
 pub fn Document.apply_profile(mut doc: Document, p: Profile) -> Tool {
+    doc.profile = p
     match p {
         Profile.Architecture => {
             doc.charset = Charset.Rounded
@@ -131,9 +132,11 @@ pub struct Document {
     pub pan_x: i64 = 0,
     pub pan_y: i64 = 0,
     pub grid_on: bool = true,
-    pub charset: Charset = Charset.Unicode,
+    pub charset: Charset = Charset.Rounded,
     pub orthogonal: bool = true,
-    pub color: u8 = 0u8,
+    pub color: u8 = 1u8,
+    pub profile: Profile = Profile.Architecture,
+    pub dirty: bool = false,
     priv undo_stack: Vec<Vec<Shape>> = [],
     priv redo_stack: Vec<Vec<Shape>> = [],
 }
@@ -367,6 +370,7 @@ pub fn Document.push_undo(mut doc: Document) {
         doc.undo_stack.reverse()
     }
     doc.redo_stack.clear()
+    doc.dirty = true
 }
 
 pub fn Document.undo_count(doc: Document) -> u64 { doc.undo_stack.len() }
@@ -381,6 +385,7 @@ pub fn Document.undo(mut doc: Document) -> bool {
             doc.redo_stack.push(move cur)
             doc.shapes = move snap
             doc.ensure_valid_selection()
+            doc.dirty = true
             true
         },
         .Err(_) => false,
@@ -396,6 +401,7 @@ pub fn Document.redo(mut doc: Document) -> bool {
             doc.undo_stack.push(move cur)
             doc.shapes = move snap
             doc.ensure_valid_selection()
+            doc.dirty = true
             true
         },
         .Err(_) => false,
@@ -663,10 +669,13 @@ test "delete duplicate and z order" {
 test "profile switching updates document defaults" {
     let doc = Document.new()
     assert doc.apply_profile(Profile.Ascii) == Tool.Box
+    assert doc.profile == Profile.Ascii
     assert doc.charset == Charset.Ascii && doc.grid_on && doc.color == 0u8
     assert doc.apply_profile(Profile.Sketch) == Tool.Pencil
+    assert doc.profile == Profile.Sketch
     assert doc.charset == Charset.Rounded && !doc.orthogonal && !doc.grid_on && doc.color == 5u8
     assert doc.apply_profile(Profile.Flowchart) == Tool.Diamond
+    assert doc.profile == Profile.Flowchart
     assert doc.charset == Charset.Unicode && doc.orthogonal && doc.grid_on
     assert cycle_profile(Profile.Sketch) == Profile.Architecture
 }

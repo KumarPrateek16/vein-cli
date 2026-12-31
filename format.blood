@@ -4,8 +4,9 @@ namespace vein
 @derive(std.Json)
 priv struct SavedDoc {
     version: u64 = 1u64,
+    profile: str = "architecture",
     grid_on: bool = true,
-    charset: str = "unicode",
+    charset: str = "rounded",
     orthogonal: bool = true,
     shapes: Vec<SavedShape> = [],
 }
@@ -35,6 +36,27 @@ priv fn parse_charset(s: str) -> Charset {
         Charset.Ascii
     } else {
         Charset.Unicode
+    }
+}
+
+priv fn profile_slug(p: Profile) -> str {
+    match p {
+        Profile.Architecture => "architecture",
+        Profile.Ascii => "ascii",
+        Profile.Flowchart => "flowchart",
+        Profile.Sketch => "sketch",
+    }
+}
+
+priv fn parse_profile(s: str) -> Profile {
+    if s == "ascii" {
+        Profile.Ascii
+    } else if s == "flowchart" {
+        Profile.Flowchart
+    } else if s == "sketch" {
+        Profile.Sketch
+    } else {
+        Profile.Architecture
     }
 }
 
@@ -275,6 +297,7 @@ pub fn save_json(doc: Document) -> str {
     }
     let sd = SavedDoc {
         version: 1u64,
+        profile: profile_slug(doc.profile),
         grid_on: doc.grid_on,
         charset: charset_name(doc.charset),
         orthogonal: doc.orthogonal,
@@ -287,9 +310,11 @@ pub fn save_json(doc: Document) -> str {
 pub fn load_json(text: str) -> Document fails { std.json.Bad, std.Malformed } {
     let sd = std.json.decode<SavedDoc>(text)?
     let doc = Document.new()
+    doc.profile = parse_profile(sd.profile)
     doc.grid_on = sd.grid_on
     doc.charset = parse_charset(sd.charset)
     doc.orthogonal = sd.orthogonal
+    doc.dirty = false
     let max_id = 0u64
     for ss in sd.shapes {
         let id = if ss.id == 0u64 { max_id + 1u64 } else { ss.id }
@@ -335,6 +360,16 @@ pub fn load_json(text: str) -> Document fails { std.json.Bad, std.Malformed } {
     doc
 }
 
+pub fn write_file_atomic(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+}
+
+pub fn save_document_atomic(path: str, mut doc: Document) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let json = save_json(doc)
+    write_file_atomic(path, json)?
+    doc.dirty = false
+}
+
 pub fn clipboard_seq(text: str) -> str {
     terminal.clip_seq(text)
 }
@@ -376,4 +411,33 @@ test "json save and load round trip" {
     assert loaded.charset == Charset.Rounded
     assert loaded.shapes.len() == doc.shapes.len()
     assert loaded.shapes == doc.shapes
+    assert !loaded.dirty
+}
+
+test "profile persists and old json without profile still loads" {
+    let doc = Document.new()
+    let _ = doc.apply_profile(Profile.Sketch)
+    let json = save_json(doc)
+    assert json.contains("\"sketch\"")
+    let loaded = load_json(json)?
+    assert loaded.profile == Profile.Sketch
+    let legacy = "{\"version\":1,\"grid_on\":true,\"charset\":\"unicode\",\"orthogonal\":true,\"shapes\":[]}"
+    let legacy_doc = load_json(legacy)?
+    assert legacy_doc.profile == Profile.Architecture
+}
+
+test "atomic save and reload round trip on MemFs" {
+    provide { std.sys.MemFs } {
+        let doc = Document.new()
+        let _ = doc.apply_profile(Profile.Flowchart)
+        let _ = doc.add_shape(ShapeKind.Rect { x: 2, y: 2, w: 10, h: 3, label: "safe", charset: Charset.Unicode })
+        assert doc.dirty
+        save_document_atomic("test.vein.json", mut doc)?
+        assert !doc.dirty
+        let raw = std.sys.Fs.read_text("test.vein.json")?
+        let reloaded = load_json(raw)?
+        assert reloaded.profile == Profile.Flowchart
+        assert reloaded.shapes.len() == 1u64
+        assert !reloaded.dirty
+    }
 }
