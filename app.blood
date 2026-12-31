@@ -1272,7 +1272,7 @@ priv fn handle_settings_key(mut state: AppState, code: u32, mods: u8) needs { st
 }
 
 priv fn handle_profiles_key(mut state: AppState, code: u32) needs { std.sys.Fs } {
-    let total = 4u64 + state.config.custom_profiles.len()
+    let total = 5u64 + state.config.custom_profiles.len()
     if code == terminal.KEY_ESCAPE || code == 0x71u32 {
         state.mode = InputMode.Welcome
         return
@@ -1281,11 +1281,11 @@ priv fn handle_profiles_key(mut state: AppState, code: u32) needs { std.sys.Fs }
         apply_msg(mut state, AppMsg.NewCustomProfile)
         return
     }
-    if (code == 0x64u32 || code == terminal.KEY_DELETE) && state.profile_idx >= 4u64 {
-        let ci = state.profile_idx - 4u64
+    if (code == 0x64u32 || code == terminal.KEY_DELETE) && state.profile_idx >= 5u64 {
+        let ci = state.profile_idx - 5u64
         if ci < state.config.custom_profiles.len() {
             let _ = try state.config.custom_profiles.remove(ci)
-            if state.profile_idx >= 4u64 + state.config.custom_profiles.len() && state.profile_idx > 0u64 {
+            if state.profile_idx >= 5u64 + state.config.custom_profiles.len() && state.profile_idx > 0u64 {
                 state.profile_idx -= 1u64
             }
             persist_config(mut state)
@@ -1302,16 +1302,17 @@ priv fn handle_profiles_key(mut state: AppState, code: u32) needs { std.sys.Fs }
         return
     }
     if code == terminal.KEY_ENTER || code == 0x20u32 {
-        if state.profile_idx < 4u64 {
+        if state.profile_idx < 5u64 {
             let p = match state.profile_idx {
                 0u64 => Profile.Architecture,
                 1u64 => Profile.Ascii,
                 2u64 => Profile.Flowchart,
-                _ => Profile.Sketch,
+                3u64 => Profile.Sketch,
+                _ => Profile.Simple,
             }
             apply_msg(mut state, AppMsg.PickProfile { profile: p })
         } else {
-            apply_msg(mut state, AppMsg.PickCustomProfile { idx: state.profile_idx - 4u64 })
+            apply_msg(mut state, AppMsg.PickCustomProfile { idx: state.profile_idx - 5u64 })
         }
     }
 }
@@ -1719,13 +1720,14 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                 menu_row(mut v, "pm-ascii", "ASCII", "+-| · mono", state.profile_idx == 1u64, th.text.foreground, th.quiet.foreground, AppMsg.PickProfile { profile: Profile.Ascii })
                 menu_row(mut v, "pm-flow", "Flowchart", "sharp · diamond", state.profile_idx == 2u64, th.text.foreground, th.quiet.foreground, AppMsg.PickProfile { profile: Profile.Flowchart })
                 menu_row(mut v, "pm-sketch", "Sketch", "braille · free", state.profile_idx == 3u64, th.text.foreground, th.quiet.foreground, AppMsg.PickProfile { profile: Profile.Sketch })
+                menu_row(mut v, "pm-simple", "Simple", "line · free", state.profile_idx == 4u64, th.text.foreground, th.quiet.foreground, AppMsg.PickProfile { profile: Profile.Simple })
                 if state.config.custom_profiles.len() > 0u64 {
                     v.text("", tui.TextOptions {})
                     v.text("  Custom", tui.TextOptions { foreground: th.faint.foreground })
                     for i in 0u64..state.config.custom_profiles.len() {
                         let cp = state.config.custom_profiles[i]
                         let tag = if cp.grid_on { "${cp.charset} · grid" } else { "${cp.charset} · free" }
-                        menu_row(mut v, "pm-c-$i", cp.name, tag, state.profile_idx == 4u64 + i, th.text.foreground, th.quiet.foreground, AppMsg.PickCustomProfile { idx: i })
+                        menu_row(mut v, "pm-c-$i", cp.name, tag, state.profile_idx == 5u64 + i, th.text.foreground, th.quiet.foreground, AppMsg.PickCustomProfile { idx: i })
                     }
                 }
                 v.text("", tui.TextOptions {})
@@ -2019,14 +2021,14 @@ pub fn paint_board(state: AppState, d: tui.engine.Decl, l: tui.engine.Laid, mut 
             },
         }
 
-        // Live preview for active Braille stroke
+        // Live preview for active freehand stroke
         if state.active_stroke.len() > 0u64 {
             let preview_stroke = Shape {
                 id: 0u64,
                 color: state.doc.color,
                 kind: ShapeKind.Stroke { points: state.active_stroke.clone() },
             }
-            render_shape(mut buf, preview_stroke, ox, oy, .None)
+            render_shape_ex(mut buf, preview_stroke, ox, oy, .None, state.profile is Profile.Simple)
         }
 
         paint_cellbuf(buf, mut g, ax, ay, aw, ah, fg, bg)

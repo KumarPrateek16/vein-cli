@@ -45,6 +45,7 @@ priv fn profile_slug(p: Profile) -> str {
         Profile.Ascii => "ascii",
         Profile.Flowchart => "flowchart",
         Profile.Sketch => "sketch",
+        Profile.Simple => "simple",
     }
 }
 
@@ -55,6 +56,8 @@ priv fn parse_profile(s: str) -> Profile {
         Profile.Flowchart
     } else if s == "sketch" {
         Profile.Sketch
+    } else if s == "simple" {
+        Profile.Simple
     } else {
         Profile.Architecture
     }
@@ -490,6 +493,11 @@ test "profile persists and old json without profile still loads" {
     let legacy = "{\"version\":1,\"grid_on\":true,\"charset\":\"unicode\",\"orthogonal\":true,\"shapes\":[]}"
     let legacy_doc = load_json(legacy)?
     assert legacy_doc.profile == Profile.Architecture
+    let sdoc = Document.new()
+    let _ = sdoc.apply_profile(Profile.Simple)
+    let sjson = save_json(sdoc)
+    assert sjson.contains("\"simple\"")
+    assert (load_json(sjson)?).profile == Profile.Simple
 }
 
 test "atomic save and reload round trip on MemFs" {

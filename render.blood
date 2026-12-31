@@ -144,6 +144,63 @@ priv fn draw_braille_segment(mut buf: CellBuf, x0: i64, y0: i64, x1: i64, y1: i6
     }
 }
 
+priv fn put_line_diag(mut buf: CellBuf, x: i64, y: i64, ch: u32, color: u8, only_if_empty: bool) {
+    let .Some(idx) = cell_idx(buf, x, y) else { return }
+    if only_if_empty && (buf.glyphs[idx] != 32u32 || buf.conn[idx] != 0u8) { return }
+    buf.put_raw(x, y, ch, color)
+}
+
+priv fn draw_line_stroke_segment(mut buf: CellBuf, x0: i64, y0: i64, x1: i64, y1: i64, ox: i64, oy: i64, color: u8, mode: Charset) {
+    let cx0 = floor_div(x0, 2) - ox
+    let cy0 = floor_div(y0, 4) - oy
+    let cx1 = floor_div(x1, 2) - ox
+    let cy1 = floor_div(y1, 4) - oy
+    let is_ascii = mode is Charset.Ascii
+    let rounded = !is_ascii
+    let slash = if is_ascii { 0x2fu32 } else { 0x2571u32 }  // '/' or '╱'
+    let bslash = if is_ascii { 0x5cu32 } else { 0x2572u32 } // '\' or '╲'
+    let dx = abs_i64(cx1 - cx0)
+    let dy = -abs_i64(cy1 - cy0)
+    let sx = if cx0 < cx1 { 1i64 } else { -1i64 }
+    let sy = if cy0 < cy1 { 1i64 } else { -1i64 }
+    let err = dx + dy
+    let cx = cx0
+    let cy = cy0
+    loop {
+        if cx == cx1 && cy == cy1 { break }
+        let nx = cx
+        let ny = cy
+        let e2 = err * 2
+        if e2 >= dy {
+            err += dy
+            nx += sx
+        }
+        if e2 <= dx {
+            err += dx
+            ny += sy
+        }
+        let step_x = nx - cx
+        let step_y = ny - cy
+        if step_x != 0 && step_y == 0 {
+            let bit_cur = if step_x > 0 { CONN_E } else { CONN_W }
+            let bit_nxt = if step_x > 0 { CONN_W } else { CONN_E }
+            buf.add_conn(cx, cy, bit_cur, color, rounded, mode)
+            buf.add_conn(nx, ny, bit_nxt, color, rounded, mode)
+        } else if step_x == 0 && step_y != 0 {
+            let bit_cur = if step_y > 0 { CONN_S } else { CONN_N }
+            let bit_nxt = if step_y > 0 { CONN_N } else { CONN_S }
+            buf.add_conn(cx, cy, bit_cur, color, rounded, mode)
+            buf.add_conn(nx, ny, bit_nxt, color, rounded, mode)
+        } else {
+            let diag = if step_x * step_y > 0 { bslash } else { slash }
+            put_line_diag(mut buf, cx, cy, diag, color, true)
+            put_line_diag(mut buf, nx, ny, diag, color, false)
+        }
+        cx = nx
+        cy = ny
+    }
+}
+
 priv fn draw_text_centered(mut buf: CellBuf, cx: i64, cy: i64, max_w: i64, max_h: i64, text: str, color: u8) {
     if text.is_empty() || max_w <= 0 || max_h <= 0 { return }
     let lines = text.lines()
@@ -359,7 +416,7 @@ priv fn draw_line_shape(mut buf: CellBuf, x1: i64, y1: i64, x2: i64, y2: i64, ar
     }
 }
 
-pub fn render_shape(mut buf: CellBuf, s: Shape, ox: i64, oy: i64, override_mode: Option<Charset>) {
+pub fn render_shape_ex(mut buf: CellBuf, s: Shape, ox: i64, oy: i64, override_mode: Option<Charset>, line_strokes: bool) {
     match s.kind {
         ShapeKind.Rect { x, y, w, h, label, charset } => {
             let mode = effective_mode(charset, override_mode)
@@ -380,6 +437,31 @@ pub fn render_shape(mut buf: CellBuf, s: Shape, ox: i64, oy: i64, override_mode:
             let mode = effective_mode(Charset.Unicode, override_mode)
             let n = points.len()
             if n == 0u64 { return }
+            if line_strokes {
+                if n == 1u64 {
+                    let cx = floor_div(points[0].x, 2) - ox
+                    let cy = floor_div(points[0].y, 4) - oy
+                    let dot = if mode is Charset.Ascii { 0x6fu32 } else { 0x2022u32 } // 'o' or '•'
+                    buf.put_raw(cx, cy, dot, s.color)
+                    return
+                }
+                let drew_seg = false
+                for i in 0u64..(n - 1u64) {
+                    let p0 = points[i]
+                    let p1 = points[i + 1u64]
+                    if floor_div(p0.x, 2) != floor_div(p1.x, 2) || floor_div(p0.y, 4) != floor_div(p1.y, 4) {
+                        draw_line_stroke_segment(mut buf, p0.x, p0.y, p1.x, p1.y, ox, oy, s.color, mode)
+                        drew_seg = true
+                    }
+                }
+                if !drew_seg {
+                    let cx = floor_div(points[0].x, 2) - ox
+                    let cy = floor_div(points[0].y, 4) - oy
+                    let dot = if mode is Charset.Ascii { 0x6fu32 } else { 0x2022u32 }
+                    buf.put_raw(cx, cy, dot, s.color)
+                }
+                return
+            }
             if n == 1u64 {
                 put_braille_dot(mut buf, points[0].x, points[0].y, ox, oy, s.color, mode)
                 return
@@ -391,10 +473,15 @@ pub fn render_shape(mut buf: CellBuf, s: Shape, ox: i64, oy: i64, override_mode:
     }
 }
 
+pub fn render_shape(mut buf: CellBuf, s: Shape, ox: i64, oy: i64, override_mode: Option<Charset>) {
+    render_shape_ex(mut buf, s, ox, oy, override_mode, false)
+}
+
 pub fn render_document(doc: Document, ox: i64, oy: i64, w: u64, h: u64, override_mode: Option<Charset>) -> CellBuf {
     let buf = CellBuf.new(w, h)
+    let line_strokes = doc.profile is Profile.Simple
     for s in doc.shapes {
-        render_shape(mut buf, s, ox, oy, override_mode)
+        render_shape_ex(mut buf, s, ox, oy, override_mode, line_strokes)
     }
     buf
 }
@@ -455,4 +542,21 @@ test "render braille freehand stroke" {
     // ASCII fallback produces printable non-space glyph
     let abuf = render_document(doc, 0, 0, 4u64, 2u64, .Some(Charset.Ascii))
     assert abuf.glyphs[0] != 32u32 && abuf.glyphs[0] < 128u32
+}
+
+test "render simple profile draws continuous line scribbles instead of braille" {
+    let doc = Document.new()
+    let _ = doc.apply_profile(Profile.Simple)
+    let pts: Vec<Dot> = [Dot { x: 0, y: 0 }, Dot { x: 8, y: 0 }, Dot { x: 8, y: 8 }, Dot { x: 12, y: 16 }]
+    let _ = doc.add_shape(ShapeKind.Stroke { points: move pts })
+    let buf = render_document(doc, 0, 0, 10u64, 6u64, .None)
+    // Horizontal run uses box-drawing '─' (0x2500), never Braille
+    assert buf.glyphs[1] == 0x2500u32
+    // Corner at (4, 0) turns right->down into rounded '╮' (0x256e)
+    assert buf.glyphs[4] == 0x256eu32
+    // Diagonal step uses '╲' (0x2572)
+    assert buf.glyphs[4u64 * 10u64 + 6u64] == 0x2572u32
+    for g in buf.glyphs {
+        assert !(g >= BRAILLE_BASE && g <= BRAILLE_MAX)
+    }
 }

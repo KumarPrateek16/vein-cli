@@ -33,6 +33,7 @@ pub enum Profile {
     Ascii,
     Flowchart,
     Sketch,
+    Simple,
 }
 
 pub fn profile_name(p: Profile) -> str {
@@ -41,6 +42,7 @@ pub fn profile_name(p: Profile) -> str {
         Profile.Ascii => "ASCII",
         Profile.Flowchart => "Flowchart",
         Profile.Sketch => "Sketch",
+        Profile.Simple => "Simple",
     }
 }
 
@@ -50,6 +52,7 @@ pub fn profile_short(p: Profile) -> str {
         Profile.Ascii => "Ascii",
         Profile.Flowchart => "Flow",
         Profile.Sketch => "Sketch",
+        Profile.Simple => "Simple",
     }
 }
 
@@ -58,7 +61,8 @@ pub fn cycle_profile(p: Profile) -> Profile {
         Profile.Architecture => Profile.Ascii,
         Profile.Ascii => Profile.Flowchart,
         Profile.Flowchart => Profile.Sketch,
-        Profile.Sketch => Profile.Architecture,
+        Profile.Sketch => Profile.Simple,
+        Profile.Simple => Profile.Architecture,
     }
 }
 
@@ -91,6 +95,13 @@ pub fn Document.apply_profile(mut doc: Document, p: Profile) -> Tool {
             doc.orthogonal = false
             doc.grid_on = false
             doc.color = 5u8 // magenta
+            Tool.Pencil
+        },
+        Profile.Simple => {
+            doc.charset = Charset.Rounded
+            doc.orthogonal = false
+            doc.grid_on = false
+            doc.color = 0u8 // crisp bone white continuous line scribbles
             Tool.Pencil
         },
     }
@@ -933,7 +944,10 @@ test "profile switching updates document defaults" {
     assert doc.apply_profile(Profile.Flowchart) == Tool.Diamond
     assert doc.profile == Profile.Flowchart
     assert doc.charset == Charset.Unicode && doc.orthogonal && doc.grid_on
-    assert cycle_profile(Profile.Sketch) == Profile.Architecture
+    assert cycle_profile(Profile.Sketch) == Profile.Simple
+    assert cycle_profile(Profile.Simple) == Profile.Architecture
+    assert doc.apply_profile(Profile.Simple) == Tool.Pencil
+    assert doc.profile == Profile.Simple && doc.color == 0u8 && !doc.grid_on
 }
 
 test "floor div and negative stroke bounds" {
