@@ -13,6 +13,8 @@ pub enum AppMsg {
     ToggleHelp,
     OpenProfiles,
     OpenSettings,
+    OpenExportMenu,
+    ExportSelect { idx: u64 },
     NewCustomProfile,
     PickCustomProfile { idx: u64 },
     SettingsSelect { idx: u64 },
@@ -58,6 +60,7 @@ pub enum InputMode {
     Help,
     ConfirmQuit,
     ConfirmOpen,
+    ExportMenu,
 }
 
 @derive(std.Eq, std.Show, Copy)
@@ -92,6 +95,7 @@ pub struct AppState {
     pub settings_idx: u64 = 0u64,
     pub quit_idx: u64 = 0u64,
     pub open_confirm_idx: u64 = 0u64,
+    pub export_idx: u64 = 0u64,
     pub pending_open_path: str = "",
     pub rebinding: Option<u64> = .None,
     pub config: VeinConfig = VeinConfig.defaults(),
@@ -389,6 +393,14 @@ pub fn apply_msg(mut state: AppState, msg: AppMsg) needs { std.sys.Fs } {
             state.rebinding = .None
             state.mode = InputMode.Settings
             state.status = "Settings & custom keybinds — Esc back"
+        },
+        AppMsg.OpenExportMenu => {
+            state.export_idx = 0u64
+            state.mode = InputMode.ExportMenu
+            state.status = "Export diagram — ↑↓←→ move · Enter select"
+        },
+        AppMsg.ExportSelect { idx } => {
+            activate_export_item(mut state, idx)
         },
         AppMsg.NewCustomProfile => {
             state.edit_buf = ""
@@ -757,6 +769,12 @@ priv fn handle_normal_key(mut state: AppState, code: u32, mods: u8) needs { std.
         return
     }
 
+    if code == 0x78u32 { // x -> export menu
+        state.export_idx = 0u64
+        state.mode = InputMode.ExportMenu
+        state.status = "Export diagram — ↑↓←→ move · Enter select"
+        return
+    }
     if code == 0x30u32 { // 0 -> center/reset view
         center_view(mut state)
         return
@@ -1310,6 +1328,60 @@ priv fn handle_confirm_quit_key(mut state: AppState, code: u32, mods: u8) needs 
     }
 }
 
+priv fn activate_export_item(mut state: AppState, idx: u64) {
+    match idx {
+        0u64 => {
+            state.edit_buf = default_path_for(state, PromptKind.ExportUnicode)
+            state.mode = InputMode.Prompt { kind: PromptKind.ExportUnicode }
+        },
+        1u64 => {
+            state.edit_buf = default_path_for(state, PromptKind.ExportAscii)
+            state.mode = InputMode.Prompt { kind: PromptKind.ExportAscii }
+        },
+        2u64 => {
+            state.edit_buf = default_path_for(state, PromptKind.ExportSvg)
+            state.mode = InputMode.Prompt { kind: PromptKind.ExportSvg }
+        },
+        3u64 => {
+            state.edit_buf = default_path_for(state, PromptKind.ExportWebp)
+            state.mode = InputMode.Prompt { kind: PromptKind.ExportWebp }
+        },
+        4u64 => {
+            queue_copy(mut state, Charset.Unicode)
+            state.mode = InputMode.Normal
+        },
+        _ => {
+            queue_copy(mut state, Charset.Ascii)
+            state.mode = InputMode.Normal
+        },
+    }
+}
+
+priv fn handle_export_menu_key(mut state: AppState, code: u32) {
+    if code == terminal.KEY_ESCAPE || code == 0x71u32 || code == 0x78u32 {
+        state.mode = InputMode.Normal
+        return
+    }
+    if code == terminal.KEY_DOWN || code == terminal.KEY_RIGHT || code == 0x6au32 || code == 0x6cu32 {
+        state.export_idx = (state.export_idx + 1u64) % 6u64
+        return
+    }
+    if code == terminal.KEY_UP || code == terminal.KEY_LEFT || code == 0x6bu32 || code == 0x68u32 {
+        state.export_idx = if state.export_idx == 0u64 { 5u64 } else { state.export_idx - 1u64 }
+        return
+    }
+    if code == terminal.KEY_ENTER || code == 0x20u32 {
+        activate_export_item(mut state, state.export_idx)
+        return
+    }
+    if code == 0x75u32 { activate_export_item(mut state, 0u64); return }
+    if code == 0x61u32 { activate_export_item(mut state, 1u64); return }
+    if code == 0x73u32 || code == 0x53u32 { activate_export_item(mut state, 2u64); return }
+    if code == 0x77u32 { activate_export_item(mut state, 3u64); return }
+    if code == 0x79u32 { activate_export_item(mut state, 4u64); return }
+    if code == 0x59u32 { activate_export_item(mut state, 5u64) }
+}
+
 priv fn handle_confirm_open_key(mut state: AppState, code: u32) needs { std.sys.Fs } {
     if code == terminal.KEY_DOWN || code == terminal.KEY_RIGHT || code == 0x6au32 || code == 0x6cu32 {
         state.open_confirm_idx = (state.open_confirm_idx + 1u64) % 3u64
@@ -1345,6 +1417,7 @@ pub fn handle_event(mut state: AppState, ev: terminal.Event) needs { std.sys.Fs,
                 InputMode.Settings => handle_settings_key(mut state, code, mods),
                 InputMode.ConfirmQuit => handle_confirm_quit_key(mut state, code, mods),
                 InputMode.ConfirmOpen => handle_confirm_open_key(mut state, code),
+                InputMode.ExportMenu => handle_export_menu_key(mut state, code),
                 InputMode.Help => {
                     if code == 0x73u32 || code == 0x2cu32 {
                         state.rebinding = .None
@@ -1456,6 +1529,7 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
             let save_fg = if state.doc.dirty { th.warn.foreground } else { th.text.foreground }
             let save_lbl = if state.doc.dirty { "↓  Save*" } else { "↓  Save" }
             draw_header_action(mut v, "btn-save", save_lbl, AppMsg.SaveFile, save_fg, th.raised, state.doc.dirty)
+            draw_header_action(mut v, "btn-export", "↗  Export", AppMsg.OpenExportMenu, th.text.foreground, th.raised, false)
             v.spacer(tui.Sizing.Fill, tui.Sizing.fixed(1u16))
             let file_lbl = if state.doc.dirty {
                 "${basename_of(state.file_path)} ●"
@@ -1528,6 +1602,7 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                 InputMode.Help => "  HELP  ",
                 InputMode.ConfirmQuit => "  QUIT  ",
                 InputMode.ConfirmOpen => "  OPEN  ",
+                InputMode.ExportMenu => " EXPORT ",
             }
             v.text(mode_txt, tui.TextOptions { foreground: th.base, background: th.accent.foreground, bold: true })
             let shape_word = if state.doc.shapes.len() == 1u64 { "shape" } else { "shapes" }
@@ -1673,6 +1748,28 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                     menu_row(mut v, "q-no", "No, stay", "n", state.quit_idx == 1u64, th.text.foreground, th.faint.foreground, AppMsg.ConfirmQuitNo)
                 }
                 modal_footer(mut v, if state.doc.dirty { "↑↓←→ move · ↵ pick · y/s/n" } else { "↑↓←→ move · ↵ pick · y/n" })
+            }
+        },
+        InputMode.ExportMenu => {
+            v.overlay("export-modal", tui.Overlay {
+                width: .Fixed { cells: 52u16 },
+                height: .Hug,
+                background: th.overlay,
+                border: .Rounded,
+                border_color: th.border_focus,
+                padding: tui.Insets.xy(3, 1),
+                gap: 0u8,
+                anchor: .Center,
+            }) { mut v =>
+                modal_header(mut v, "◆  Export", basename_of(state.file_path))
+                menu_row(mut v, "ex-0", "Unicode text", "u  .txt", state.export_idx == 0u64, th.text.foreground, th.quiet.foreground, AppMsg.ExportSelect { idx: 0u64 })
+                menu_row(mut v, "ex-1", "ASCII text", "a  .txt", state.export_idx == 1u64, th.text.foreground, th.quiet.foreground, AppMsg.ExportSelect { idx: 1u64 })
+                menu_row(mut v, "ex-2", "SVG vector", "s  .svg", state.export_idx == 2u64, th.text.foreground, th.quiet.foreground, AppMsg.ExportSelect { idx: 2u64 })
+                menu_row(mut v, "ex-3", "WebP image", "w  .webp", state.export_idx == 3u64, th.text.foreground, th.quiet.foreground, AppMsg.ExportSelect { idx: 3u64 })
+                v.text("", tui.TextOptions {})
+                menu_row(mut v, "ex-4", "Copy Unicode", "y  clip", state.export_idx == 4u64, th.text.foreground, th.faint.foreground, AppMsg.ExportSelect { idx: 4u64 })
+                menu_row(mut v, "ex-5", "Copy ASCII", "Y  clip", state.export_idx == 5u64, th.text.foreground, th.faint.foreground, AppMsg.ExportSelect { idx: 5u64 })
+                modal_footer(mut v, "↑↓←→ move · ↵ export · Esc close")
             }
         },
         InputMode.ConfirmOpen => {
@@ -2267,5 +2364,25 @@ test "zero key centers view on diagram bounding box" {
         handle_event(mut state, terminal.Event.Key { code: 0x30u32, mods: 0u8, kind: terminal.KEY_PRESS })
         assert state.doc.pan_x == 6 && state.doc.pan_y == 13
         assert state.cursor_x == 46 && state.cursor_y == 23
+    }
+}
+
+test "export menu opens with x and renders all formats without truncation" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let doc = Document.new()
+        let state = AppState.new(move doc, "demo.vein.json")
+        handle_event(mut state, terminal.Event.Key { code: 0x78u32, mods: 0u8, kind: terminal.KEY_PRESS })
+        assert state.mode is InputMode.ExportMenu
+        let caps = terminal.caps_for("xterm-256color", "truecolor", .None, .None)
+        let rt = tui.Runtime.new<AppMsg>(120u16, 26u16, ui.tokens.Theme.Dark, caps, tui.RunConfig {})
+        rt.set_theme(vein_theme())
+        let _ = rt.render_with_canvas(0u64, { mut v => draw_app(state, mut v) }, { d, l, mut g => paint_board(state, d, l, mut g) })
+        let text = rt.capture_text()
+        assert text.contains("EXPORT") && text.contains("Unicode text") && text.contains("WebP image")
+        assert text.contains("Copy Unicode") && !text.contains("…")
+        handle_event(mut state, terminal.Event.Key { code: terminal.KEY_DOWN, mods: 0u8, kind: terminal.KEY_PRESS })
+        assert state.export_idx == 1u64
+        handle_event(mut state, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS })
+        assert state.mode is InputMode.Prompt { kind: PromptKind.ExportAscii }
     }
 }
