@@ -616,6 +616,27 @@ priv fn handle_text_input_key(mut state: AppState, code: u32, mods: u8) needs { 
     }
 }
 
+priv fn center_view(mut state: AppState) {
+    match doc_bounds(state.doc) {
+        .Some(b) => {
+            let cx = b.x + b.w / 2i64
+            let cy = b.y + b.h / 2i64
+            state.doc.pan_x = cx - state.canvas_w.to_i64() / 2i64
+            state.doc.pan_y = cy - state.canvas_h.to_i64() / 2i64
+            state.cursor_x = cx
+            state.cursor_y = cy
+            state.status = "Centered view on diagram"
+        },
+        .None => {
+            state.doc.pan_x = 0i64
+            state.doc.pan_y = 0i64
+            state.cursor_x = 10i64
+            state.cursor_y = 5i64
+            state.status = "Reset view to origin"
+        },
+    }
+}
+
 priv fn handle_normal_key(mut state: AppState, code: u32, mods: u8) needs { std.sys.Fs } {
     let ctrl = (mods & terminal.MOD_CTRL) != 0u8
     let shift = (mods & terminal.MOD_SHIFT) != 0u8
@@ -736,6 +757,10 @@ priv fn handle_normal_key(mut state: AppState, code: u32, mods: u8) needs { std.
         return
     }
 
+    if code == 0x30u32 { // 0 -> center/reset view
+        center_view(mut state)
+        return
+    }
     if code == 0x2cu32 { // , -> open settings & custom keybinds
         state.rebinding = .None
         state.mode = InputMode.Settings
@@ -1761,7 +1786,8 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                 v.text("  u / r       Undo · Redo", tui.TextOptions { foreground: th.text.foreground })
                 v.text("  y / Y       Copy Unicode · ASCII (OSC 52)", tui.TextOptions { foreground: th.text.foreground })
                 v.text("  e/E/S/w     Export Unicode · ASCII · SVG · WebP", tui.TextOptions { foreground: th.text.foreground })
-                v.text("  ^N/^O/^S    New · Open folder · Save atomically", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  0           Center view on diagram (or reset pan)", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  ^N/^O/^S    New · Open folder · Save atomically (^⇧S Save As)", tui.TextOptions { foreground: th.text.foreground })
                 modal_footer(mut v, "s customize  ·  Esc close")
             }
         },
@@ -2228,5 +2254,18 @@ test "opening file while dirty warns with confirm open modal" {
         assert state.mode is InputMode.Normal && state.file_path == "other.vein.json"
         let saved = load_json(std.sys.Fs.read_text("cur.vein.json")?)?
         assert saved.shapes.len() == 1u64
+    }
+}
+
+test "zero key centers view on diagram bounding box" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let doc = Document.new()
+        let _ = doc.add_shape(ShapeKind.Rect { x: 40, y: 20, w: 12, h: 6, label: "far", charset: Charset.Rounded })
+        let state = AppState.new(move doc, "far.vein.json")
+        state.canvas_w = 80u64
+        state.canvas_h = 20u64
+        handle_event(mut state, terminal.Event.Key { code: 0x30u32, mods: 0u8, kind: terminal.KEY_PRESS })
+        assert state.doc.pan_x == 6 && state.doc.pan_y == 13
+        assert state.cursor_x == 46 && state.cursor_y == 23
     }
 }
