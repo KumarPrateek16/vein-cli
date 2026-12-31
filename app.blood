@@ -1494,21 +1494,27 @@ priv fn draw_toolbar_btn(mut v: tui.View<AppMsg>, state: AppState, label: str, t
     let th = v.theme.clone()
     let bg = if active { th.selected } else { th.base }
     let fg = if active { th.accent.foreground } else { th.quiet.foreground }
-    v.button(label, label, AppMsg.PickTool { tool }, tui.ButtonOptions {
-        foreground: fg,
+    v.row_keyed(label, tui.Box {
+        height: .Fixed { cells: 1u16 },
         background: bg,
-        bold: active,
+        align: .Center,
         padding: tui.Insets.x(1),
-    })
+    }) { mut v =>
+        v.text(label, tui.TextOptions { foreground: fg, background: bg, bold: active })
+        v.on_click(AppMsg.PickTool { tool })
+    }
 }
 
 priv fn draw_header_action(mut v: tui.View<AppMsg>, key: str, label: str, move msg: AppMsg, fg: ui.tokens.PackedColor, bg: ui.tokens.PackedColor, bold: bool) {
-    v.button(key, label, move msg, tui.ButtonOptions {
-        foreground: fg,
+    v.row_keyed(key, tui.Box {
+        height: .Fixed { cells: 1u16 },
         background: bg,
-        bold,
+        align: .Center,
         padding: tui.Insets.x(1),
-    })
+    }) { mut v =>
+        v.text(label, tui.TextOptions { foreground: fg, background: bg, bold })
+        v.on_click(move msg)
+    }
 }
 
 pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
@@ -1611,7 +1617,7 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
             v.text_untrusted(state.status, tui.TextOptions { foreground: th.text.foreground })
         }
 
-        // Footer row 2: friendly human-readable shortcut guide
+        // Footer row 2: mode-aware, human-readable shortcut guide
         v.row(tui.Box {
             width: .Fill,
             height: .Fixed { cells: 1u16 },
@@ -1619,7 +1625,18 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
             align: .Center,
             padding: tui.Insets.x(1),
         }) { mut v =>
-            v.text("Space/Drag Draw · i Label · d Del · u/r Undo/Redo · p Profile · y Copy · ^S Save · ^O Open · ^N New · ? Help · q Quit", tui.TextOptions { foreground: th.faint.foreground })
+            let hint_txt = match state.mode {
+                InputMode.Normal => match state.tool {
+                    Tool.Select => "Space/Drag Select/Move · {/} Back/Front · i Label · d Del · x Export · 0 Center · ? Help · q Quit",
+                    Tool.Pencil => "Drag Draw · u/r Undo/Redo · c Color · x Export · 0 Center · ^S Save · ^O Open · ? Help · q Quit",
+                    _ => "Space/Drag Draw · i Label · d Del · u/r Undo/Redo · p Profile · x Export · ^S Save · ? Help · q Quit",
+                },
+                InputMode.EditText | InputMode.Prompt { kind: _ } => "Type text · Backspace erase · ↵ Confirm · Esc Cancel",
+                InputMode.ConfirmQuit => "↑↓←→ Choose · ↵ Confirm · y Quit · s Save & quit · n/Esc Stay",
+                InputMode.ConfirmOpen => "↑↓←→ Choose · ↵ Confirm · s Save & open · y Discard · n/Esc Cancel",
+                _ => "↑↓←→ / hjkl Move · ↵ Select · Esc Back/Close",
+            }
+            v.text(hint_txt, tui.TextOptions { foreground: th.faint.foreground })
         }
     }
 
@@ -1883,6 +1900,7 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                 v.text("  u / r       Undo · Redo", tui.TextOptions { foreground: th.text.foreground })
                 v.text("  y / Y       Copy Unicode · ASCII (OSC 52)", tui.TextOptions { foreground: th.text.foreground })
                 v.text("  e/E/S/w     Export Unicode · ASCII · SVG · WebP", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  x / ,       Export menu · Settings & custom keybinds", tui.TextOptions { foreground: th.text.foreground })
                 v.text("  0           Center view on diagram (or reset pan)", tui.TextOptions { foreground: th.text.foreground })
                 v.text("  ^N/^O/^S    New · Open folder · Save atomically (^⇧S Save As)", tui.TextOptions { foreground: th.text.foreground })
                 modal_footer(mut v, "s customize  ·  Esc close")
@@ -2132,8 +2150,12 @@ pub fn run_tui(mut state: AppState) -> i32 needs { terminal.HostSys, terminal.Te
             let empty: [u8] = []
             rt.step_bytes(empty, h.now(), mut events)
             for ev in events {
-                // Keep active drags pinned to the canvas so dragging over chrome never drops release.
-                if !(state.drag is DragKind.None) && ev is terminal.Event.Mouse { .. } {
+                // Route all keyboard input straight to vein so tui focus never hijacks Space/Enter.
+                if ev is terminal.Event.Key { .. } {
+                    handle_event(mut state, ev)
+                    rt.mark_dirty()
+                } else if !(state.drag is DragKind.None) && ev is terminal.Event.Mouse { .. } {
+                    // Keep active drags pinned to the canvas so dragging over chrome never drops release.
                     handle_event(mut state, ev)
                     rt.mark_dirty()
                 } else if rt.route_event(ev) is .Some(mi) {
@@ -2384,5 +2406,25 @@ test "export menu opens with x and renders all formats without truncation" {
         assert state.export_idx == 1u64
         handle_event(mut state, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS })
         assert state.mode is InputMode.Prompt { kind: PromptKind.ExportAscii }
+    }
+}
+
+test "space starts drawing instead of triggering header new button" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let doc = Document.new()
+        let state = AppState.new(move doc, "space.vein.json")
+        state.tool = Tool.Box
+        state.cursor_x = 6
+        state.cursor_y = 4
+        let caps = terminal.caps_for("xterm-256color", "truecolor", .None, .None)
+        let rt = tui.Runtime.new<AppMsg>(120u16, 24u16, ui.tokens.Theme.Dark, caps, tui.RunConfig {})
+        rt.set_theme(vein_theme())
+        let _ = rt.render_with_canvas(0u64, { mut v => draw_app(state, mut v) }, { d, l, mut g => paint_board(state, d, l, mut g) })
+        let space_ev = terminal.Event.Key { code: 0x20u32, mods: 0u8, kind: terminal.KEY_PRESS }
+        // Runtime must not hijack Space to click "+ New"
+        assert rt.route_event(space_ev) is .None
+        handle_event(mut state, space_ev)
+        assert state.mode is InputMode.Normal
+        assert state.kb_anchor is .Some((6, 4))
     }
 }
