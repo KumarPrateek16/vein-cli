@@ -27,6 +27,8 @@ pub enum AppMsg {
     ConfirmQuitYes,
     ConfirmQuitNo,
     SaveAndQuit,
+    SendToBack,
+    BringToFront,
 }
 
 @derive(std.Eq, std.Show, Copy)
@@ -58,6 +60,7 @@ pub enum InputMode {
 pub enum DragKind {
     None,
     DrawShape { sx: i64, sy: i64 },
+    Marquee { sx: i64, sy: i64 },
     DrawStroke,
     MoveShape { last_x: i64, last_y: i64, recorded: bool },
     ResizeShape { handle: ResizeHandle, recorded: bool },
@@ -413,6 +416,12 @@ pub fn apply_msg(mut state: AppState, msg: AppMsg) needs { std.sys.Fs } {
             state.mode = InputMode.Normal
             state.status = "Exit cancelled"
         },
+        AppMsg.SendToBack => {
+            state.status = if state.doc.send_to_back() { "Sent selection to back" } else { "Already at back" }
+        },
+        AppMsg.BringToFront => {
+            state.status = if state.doc.bring_to_front() { "Brought selection to front" } else { "Already at front" }
+        },
         AppMsg.SaveAndQuit => {
             if state.has_file {
                 let p = state.file_path.clone()
@@ -611,7 +620,7 @@ priv fn handle_normal_key(mut state: AppState, code: u32, mods: u8) needs { std.
     if code == terminal.KEY_ESCAPE {
         state.kb_anchor = .None
         state.active_stroke.clear()
-        state.doc.selected = .None
+        state.doc.clear_selection()
         state.status = "Ready"
         return
     }
@@ -719,6 +728,8 @@ priv fn handle_normal_key(mut state: AppState, code: u32, mods: u8) needs { std.
     if key_matches(code, kb.redo) { apply_msg(mut state, AppMsg.Redo); return }
     if key_matches(code, kb.copy_unicode) { apply_msg(mut state, AppMsg.CopyUnicode); return }
     if key_matches(code, kb.copy_ascii) { apply_msg(mut state, AppMsg.CopyAscii); return }
+    if key_matches(code, kb.send_to_back) { apply_msg(mut state, AppMsg.SendToBack); return }
+    if key_matches(code, kb.bring_to_front) { apply_msg(mut state, AppMsg.BringToFront); return }
     if key_matches(code, kb.export_svg) {
         state.edit_buf = default_path_for(state, PromptKind.ExportSvg)
         state.mode = InputMode.Prompt { kind: PromptKind.ExportSvg }
@@ -801,8 +812,16 @@ priv fn handle_normal_key(mut state: AppState, code: u32, mods: u8) needs { std.
 priv fn handle_confirm_key(mut state: AppState) {
     match state.tool {
         Tool.Select => {
-            state.doc.selected = state.doc.hit_test(state.cursor_x, state.cursor_y)
-            state.status = if state.doc.selected is .Some(_) { "Selected — HJKL move, i label, d delete" } else { "No shape under cursor" }
+            match state.doc.hit_test(state.cursor_x, state.cursor_y) {
+                .Some(id) => {
+                    state.doc.select_only(id)
+                    state.status = "Selected — HJKL move · {/} back/front · i label · d delete"
+                },
+                .None => {
+                    state.doc.clear_selection()
+                    state.status = "No shape under cursor"
+                },
+            }
         },
         Tool.Text => {
             commit_shape_between(mut state, state.cursor_x, state.cursor_y, state.cursor_x, state.cursor_y)
@@ -886,13 +905,16 @@ priv fn handle_mouse(mut state: AppState, kind: u8, button: u8, col: u32, row: u
             match state.tool {
                 Tool.Select => {
                     if state.doc.hit_test(dx, dy) is .Some(id) {
-                        state.doc.selected = .Some(id)
+                        if !state.doc.is_selected(id) {
+                            state.doc.select_only(id)
+                        }
                         state.drag = DragKind.MoveShape { last_x: dx, last_y: dy, recorded: false }
-                        state.status = "Moving — release to drop"
+                        let n = state.doc.selection_count()
+                        state.status = if n > 1u64 { "Moving $n shapes — release to drop" } else { "Moving — release to drop" }
                     } else {
-                        state.doc.selected = .None
-                        state.drag = DragKind.None
-                        state.status = "Ready"
+                        state.doc.clear_selection()
+                        state.drag = DragKind.Marquee { sx: dx, sy: dy }
+                        state.status = "Selecting area — release to select all inside"
                     }
                 },
                 Tool.Text => {
@@ -941,6 +963,17 @@ priv fn handle_mouse(mut state: AppState, kind: u8, button: u8, col: u32, row: u
             match state.drag {
                 DragKind.DrawShape { sx, sy } => {
                     commit_shape_between(mut state, sx, sy, dx, dy)
+                },
+                DragKind.Marquee { sx, sy } => {
+                    let b = norm_rect(sx, sy, dx, dy, 1, 1)
+                    let count = state.doc.select_in_bounds(b)
+                    state.status = if count == 0u64 {
+                        "No shapes in selected area"
+                    } else if count == 1u64 {
+                        "Selected 1 shape — Drag/HJKL move · {/} back/front · d delete"
+                    } else {
+                        "Selected $count shapes — Drag/HJKL move · {/} back/front · d delete"
+                    }
                 },
                 DragKind.DrawStroke => {
                     if state.active_stroke.len() > 0u64 {
@@ -1339,6 +1372,10 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
             v.spacer(tui.Sizing.Fill, tui.Sizing.fixed(1u16))
             draw_header_action(mut v, "btn-color", "Color:${color_name(state.doc.color)}", AppMsg.CycleColor, th.text.foreground, th.base, false)
             draw_header_action(mut v, "btn-style", "Style:${charset_name(state.doc.charset)}", AppMsg.CycleCharset, th.text.foreground, th.base, false)
+            if state.doc.selection_count() > 0u64 {
+                draw_header_action(mut v, "btn-back", "↓Back", AppMsg.SendToBack, th.title.foreground, th.selected, false)
+                draw_header_action(mut v, "btn-front", "↑Front", AppMsg.BringToFront, th.title.foreground, th.selected, false)
+            }
             let grid_lbl = if state.doc.grid_on { "Grid:on" } else { "Grid:off" }
             draw_header_action(mut v, "btn-grid", grid_lbl, AppMsg.ToggleGrid, th.quiet.foreground, th.base, false)
         }
@@ -1600,7 +1637,8 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
                 v.text("  + / -       Resize width (Alt+Arrows resizes W/H)", tui.TextOptions { foreground: th.text.foreground })
                 v.text("  Space / ↵   Select or start/finish drawing", tui.TextOptions { foreground: th.text.foreground })
                 v.text("  i / d / ^D  Edit label · Delete · Duplicate", tui.TextOptions { foreground: th.text.foreground })
-                v.text("  [ / ]       Send backward · Bring forward", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  [ / ]       Step backward · Step forward", tui.TextOptions { foreground: th.text.foreground })
+                v.text("  { / }       Send to back · Bring to front", tui.TextOptions { foreground: th.text.foreground })
                 v.text("  p / c / t   Profile · Color · Style (unicode/rounded/ascii)", tui.TextOptions { foreground: th.text.foreground })
                 v.text("  g / o       Toggle dot grid · Orthogonal arrows", tui.TextOptions { foreground: th.text.foreground })
                 v.text("  u / r       Undo · Redo", tui.TextOptions { foreground: th.text.foreground })
@@ -1653,6 +1691,10 @@ pub fn paint_board(state: AppState, d: tui.engine.Decl, l: tui.engine.Laid, mut 
 
         // Live preview for active drag / keyboard anchor
         match state.drag {
+            DragKind.Marquee { sx, sy } => {
+                // Marquee box is painted directly below in crimson dashed lines.
+                let _ = (sx, sy)
+            },
             DragKind.DrawShape { sx, sy } => {
                 let preview = match state.tool {
                     Tool.Box => {
@@ -1699,11 +1741,13 @@ pub fn paint_board(state: AppState, d: tui.engine.Decl, l: tui.engine.Laid, mut 
 
         paint_cellbuf(buf, mut g, ax, ay, aw, ah, fg, bg)
 
-        // Selection bounding highlight & grabbable corner/endpoint resize handles
-        if state.doc.selected is .Some(sel_id) && state.doc.find_index(sel_id) is .Some(idx) {
-            let sel_st = terminal.Style { fg: accent, bg, attr: terminal.ATTR_BOLD }
-            let handle_ch = std.text.Char(0x25c6u32) // '◆'
-            match state.doc.shapes[idx].kind {
+        // Selection highlights & grabbable corner/endpoint resize handles
+        let sel_st = terminal.Style { fg: accent, bg, attr: terminal.ATTR_BOLD }
+        let handle_ch = std.text.Char(0x25c6u32) // '◆'
+        for idx in 0u64..state.doc.shapes.len() {
+            let s = state.doc.shapes[idx]
+            if !state.doc.is_selected(s.id) { continue }
+            match s.kind {
                 ShapeKind.Line { x1, y1, x2, y2, arrow: _, orthogonal: _ } => {
                     let sx1 = x1 - ox
                     let sy1 = y1 - oy
@@ -1734,7 +1778,38 @@ pub fn paint_board(state: AppState, d: tui.engine.Decl, l: tui.engine.Laid, mut 
                         terminal.put_char(mut g, ax + rx.to_u64(), ay + by.to_u64(), handle_ch, sel_st)
                     }
                 },
-                _ => {},
+                _ => {
+                    let b = shape_bounds(s)
+                    let lx = b.x - ox
+                    let ty = b.y - oy
+                    if lx >= 0 && ty >= 0 && lx < aw.to_i64() && ty < ah.to_i64() {
+                        terminal.put_char(mut g, ax + lx.to_u64(), ay + ty.to_u64(), std.text.Char(0x25aau32), sel_st)
+                    }
+                },
+            }
+        }
+
+        // Dashed crimson marquee selection rectangle while dragging an area
+        if state.drag is DragKind.Marquee { sx, sy } {
+            let b = norm_rect(sx, sy, state.cursor_x, state.cursor_y, 1, 1)
+            let x1 = b.x - ox
+            let y1 = b.y - oy
+            let x2 = b.x + b.w - 1 - ox
+            let y2 = b.y + b.h - 1 - oy
+            let m_st = terminal.Style { fg: cursor_fg, bg, attr: terminal.ATTR_BOLD }
+            let h_dash = std.text.Char(0x254cu32) // '╌'
+            let v_dash = std.text.Char(0x254eu32) // '╎'
+            for px in x1..=x2 {
+                if px < 0 || px >= aw.to_i64() { continue }
+                let ch_top = if px == x1 { std.text.Char(0x256du32) } else if px == x2 { std.text.Char(0x256eu32) } else { h_dash }
+                let ch_bot = if px == x1 { std.text.Char(0x2570u32) } else if px == x2 { std.text.Char(0x256fu32) } else { h_dash }
+                if y1 >= 0 && y1 < ah.to_i64() { terminal.put_char(mut g, ax + px.to_u64(), ay + y1.to_u64(), ch_top, m_st) }
+                if y2 >= 0 && y2 < ah.to_i64() { terminal.put_char(mut g, ax + px.to_u64(), ay + y2.to_u64(), ch_bot, m_st) }
+            }
+            for py in (y1 + 1)..y2 {
+                if py < 0 || py >= ah.to_i64() { continue }
+                if x1 >= 0 && x1 < aw.to_i64() { terminal.put_char(mut g, ax + x1.to_u64(), ay + py.to_u64(), v_dash, m_st) }
+                if x2 >= 0 && x2 < aw.to_i64() { terminal.put_char(mut g, ax + x2.to_u64(), ay + py.to_u64(), v_dash, m_st) }
             }
         }
 
@@ -1881,6 +1956,41 @@ test "mouse drag moves and resizes selected box using canvas metrics" {
     }
 }
 
+test "marquee drag selects multiple shapes and moves them together" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let doc = Document.new()
+        let a = doc.add_shape(ShapeKind.Rect { x: 2, y: 2, w: 6, h: 3, label: "A", charset: Charset.Rounded })
+        let b = doc.add_shape(ShapeKind.Rect { x: 12, y: 2, w: 6, h: 3, label: "B", charset: Charset.Rounded })
+        let _ = doc.add_shape(ShapeKind.Rect { x: 40, y: 12, w: 6, h: 3, label: "C", charset: Charset.Rounded })
+        let state = AppState.new(move doc, "sel.vein.json")
+        state.tool = Tool.Select
+        let caps = terminal.caps_for("xterm-256color", "truecolor", .None, .None)
+        let rt = tui.Runtime.new<AppMsg>(120u16, 24u16, ui.tokens.Theme.Dark, caps, tui.RunConfig {})
+        rt.set_theme(vein_theme())
+        let _ = rt.render_with_canvas(0u64, { mut v => draw_app(state, mut v) }, { d, l, mut g => paint_board(state, d, l, mut g) })
+        sync_canvas_metrics(mut state, rt)
+        let ox = state.canvas_x.to_u32()
+        let oy = state.canvas_y.to_u32()
+        // Drag marquee from empty (0,0) across A and B to (22,7)
+        handle_event(mut state, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: ox + 0u32, row: oy + 0u32, mods: 0u8 })
+        handle_event(mut state, terminal.Event.Mouse { kind: terminal.MOUSE_DRAG, button: 0u8, col: ox + 22u32, row: oy + 7u32, mods: 0u8 })
+        assert state.drag is DragKind.Marquee { .. }
+        let _ = rt.render_with_canvas(0u64, { mut v => draw_app(state, mut v) }, { d, l, mut g => paint_board(state, d, l, mut g) })
+        let frame = rt.capture_text()
+        assert frame.contains("╌")
+        handle_event(mut state, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: ox + 22u32, row: oy + 7u32, mods: 0u8 })
+        assert state.doc.selection_count() == 2u64
+        assert state.doc.is_selected(a) && state.doc.is_selected(b)
+        // Drag inside A -> both A and B move together by (+4, +2)
+        handle_event(mut state, terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: ox + 4u32, row: oy + 3u32, mods: 0u8 })
+        handle_event(mut state, terminal.Event.Mouse { kind: terminal.MOUSE_DRAG, button: 0u8, col: ox + 8u32, row: oy + 5u32, mods: 0u8 })
+        handle_event(mut state, terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: ox + 8u32, row: oy + 5u32, mods: 0u8 })
+        assert shape_bounds(state.doc.shapes[0]).x == 6
+        assert shape_bounds(state.doc.shapes[1]).x == 16
+        assert shape_bounds(state.doc.shapes[2]).x == 40
+    }
+}
+
 test "folder browser modal lists entries from MemFs" {
     provide { std.sys.MemFs } {
         std.sys.Fs.create_dir("diagrams")?
@@ -1934,8 +2044,8 @@ test "settings modal toggles confirm_quit and rebinds quit key persistently" {
         // Toggle confirm_quit off (row 0)
         handle_event(mut state, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS })
         assert !state.config.settings.confirm_quit
-        // Rebind Help (idx 4 + 22 = 26) to 'H' (0x48)
-        state.settings_idx = 4u64 + 22u64
+        // Rebind Help (idx 4 + 24 = 28) to 'H' (0x48)
+        state.settings_idx = 4u64 + 24u64
         handle_event(mut state, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS })
         handle_event(mut state, terminal.Event.Key { code: 0x48u32, mods: 0u8, kind: terminal.KEY_PRESS })
         assert state.config.keybinds.help == "H"

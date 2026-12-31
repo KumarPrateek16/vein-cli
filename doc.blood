@@ -129,6 +129,7 @@ pub struct Document {
     pub shapes: Vec<Shape>,
     pub next_id: u64 = 1u64,
     pub selected: Option<u64> = .None,
+    pub selected_ids: Vec<u64> = [],
     pub pan_x: i64 = 0,
     pub pan_y: i64 = 0,
     pub grid_on: bool = true,
@@ -416,10 +417,68 @@ pub fn Document.find_index(doc: Document, id: u64) -> Option<u64> {
 }
 
 priv fn Document.ensure_valid_selection(mut doc: Document) {
+    let kept = Vec.with_capacity<u64>(doc.selected_ids.len())
+    for sid in doc.selected_ids {
+        if doc.find_index(sid) is .Some(_) {
+            kept.push(sid)
+        }
+    }
+    doc.selected_ids = move kept
     if doc.selected is .Some(id) {
         if doc.find_index(id) is .None {
-            doc.selected = .None
+            doc.selected = if doc.selected_ids.len() > 0u64 {
+                .Some(doc.selected_ids[doc.selected_ids.len() - 1u64])
+            } else {
+                .None
+            }
         }
+    } else if doc.selected_ids.len() > 0u64 {
+        doc.selected = .Some(doc.selected_ids[doc.selected_ids.len() - 1u64])
+    }
+}
+
+pub fn bounds_intersect(a: Bounds, b: Bounds) -> bool {
+    a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+}
+
+pub fn Document.is_selected(doc: Document, id: u64) -> bool {
+    if doc.selected == .Some(id) { return true }
+    for sid in doc.selected_ids {
+        if sid == id { return true }
+    }
+    false
+}
+
+pub fn Document.clear_selection(mut doc: Document) {
+    doc.selected = .None
+    doc.selected_ids.clear()
+}
+
+pub fn Document.select_only(mut doc: Document, id: u64) {
+    doc.selected = .Some(id)
+    doc.selected_ids.clear()
+    doc.selected_ids.push(id)
+}
+
+pub fn Document.select_in_bounds(mut doc: Document, area: Bounds) -> u64 {
+    doc.selected_ids.clear()
+    doc.selected = .None
+    for s in doc.shapes {
+        if bounds_intersect(shape_bounds(s), area) {
+            doc.selected_ids.push(s.id)
+            doc.selected = .Some(s.id)
+        }
+    }
+    doc.selected_ids.len()
+}
+
+pub fn Document.selection_count(doc: Document) -> u64 {
+    if doc.selected_ids.len() > 0u64 {
+        doc.selected_ids.len()
+    } else if doc.selected is .Some(_) {
+        1u64
+    } else {
+        0u64
     }
 }
 
@@ -429,7 +488,7 @@ pub fn Document.add_shape(mut doc: Document, move kind: ShapeKind) -> u64 {
     doc.next_id = doc.next_id + 1u64
     let color = doc.color
     doc.shapes.push(Shape { id, kind, color })
-    doc.selected = .Some(id)
+    doc.select_only(id)
     id
 }
 
@@ -615,11 +674,16 @@ pub fn Document.resize_selected_handle_to(mut doc: Document, handle: ResizeHandl
 }
 
 pub fn Document.move_selected(mut doc: Document, dx: i64, dy: i64, record_undo: bool) -> bool {
-    let .Some(id) = doc.selected else { return false }
-    let .Some(idx) = doc.find_index(id) else { return false }
+    if doc.selection_count() == 0u64 { return false }
     if record_undo { doc.push_undo() }
-    shape_move(mut doc.shapes[idx], dx, dy)
-    true
+    let moved = false
+    for i in 0u64..doc.shapes.len() {
+        if doc.is_selected(doc.shapes[i].id) {
+            shape_move(mut doc.shapes[i], dx, dy)
+            moved = true
+        }
+    }
+    moved
 }
 
 pub fn Document.resize_selected_to(mut doc: Document, px: i64, py: i64, record_undo: bool) -> bool {
@@ -667,33 +731,58 @@ pub fn Document.set_selected_label(mut doc: Document, label: str) -> bool {
 }
 
 pub fn Document.delete_selected(mut doc: Document) -> bool {
-    let .Some(id) = doc.selected else { return false }
-    let .Some(idx) = doc.find_index(id) else { return false }
+    if doc.selection_count() == 0u64 { return false }
     doc.push_undo()
-    let _ = try doc.shapes.remove(idx)
-    doc.selected = .None
-    true
+    let kept = Vec.with_capacity<Shape>(doc.shapes.len())
+    let removed = false
+    for s in doc.shapes {
+        if doc.is_selected(s.id) {
+            removed = true
+        } else {
+            kept.push(s.clone())
+        }
+    }
+    if removed {
+        doc.shapes = move kept
+        doc.clear_selection()
+    }
+    removed
 }
 
 pub fn Document.duplicate_selected(mut doc: Document) -> bool {
-    let .Some(id) = doc.selected else { return false }
-    let .Some(idx) = doc.find_index(id) else { return false }
+    if doc.selection_count() == 0u64 { return false }
     doc.push_undo()
-    let copy = doc.shapes[idx].clone()
-    let new_id = doc.next_id
-    doc.next_id = doc.next_id + 1u64
-    copy.id = new_id
-    shape_move(mut copy, 2, 1)
-    doc.shapes.push(move copy)
-    doc.selected = .Some(new_id)
+    let added = Vec.with_capacity<Shape>(doc.selection_count())
+    let new_sel = Vec.with_capacity<u64>(doc.selection_count())
+    for s in doc.shapes {
+        if doc.is_selected(s.id) {
+            let copy = s.clone()
+            let new_id = doc.next_id
+            doc.next_id = doc.next_id + 1u64
+            copy.id = new_id
+            shape_move(mut copy, 2, 1)
+            new_sel.push(new_id)
+            added.push(move copy)
+        }
+    }
+    if added.len() == 0u64 { return false }
+    for item in added {
+        doc.shapes.push(item.clone())
+    }
+    doc.selected = .Some(new_sel[new_sel.len() - 1u64])
+    doc.selected_ids = move new_sel
     true
 }
 
 pub fn Document.cycle_selected_color(mut doc: Document) -> u8 {
     doc.color = (doc.color + 1u8) % COLOR_COUNT
-    if doc.selected is .Some(id) && doc.find_index(id) is .Some(idx) {
+    if doc.selection_count() > 0u64 {
         doc.push_undo()
-        doc.shapes[idx].color = doc.color
+        for i in 0u64..doc.shapes.len() {
+            if doc.is_selected(doc.shapes[i].id) {
+                doc.shapes[i].color = doc.color
+            }
+        }
     }
     doc.color
 }
@@ -707,6 +796,46 @@ pub fn Document.toggle_selected_orthogonal(mut doc: Document) -> bool {
         }
     }
     doc.orthogonal
+}
+
+pub fn Document.bring_to_front(mut doc: Document) -> bool {
+    if doc.selection_count() == 0u64 || doc.shapes.len() < 2u64 { return false }
+    let front = Vec.with_capacity<Shape>(doc.shapes.len())
+    let back = Vec.with_capacity<Shape>(doc.shapes.len())
+    for s in doc.shapes {
+        if doc.is_selected(s.id) {
+            front.push(s.clone())
+        } else {
+            back.push(s.clone())
+        }
+    }
+    if front.len() == 0u64 || back.len() == 0u64 { return false }
+    doc.push_undo()
+    for item in front {
+        back.push(item.clone())
+    }
+    doc.shapes = move back
+    true
+}
+
+pub fn Document.send_to_back(mut doc: Document) -> bool {
+    if doc.selection_count() == 0u64 || doc.shapes.len() < 2u64 { return false }
+    let back = Vec.with_capacity<Shape>(doc.shapes.len())
+    let rest = Vec.with_capacity<Shape>(doc.shapes.len())
+    for s in doc.shapes {
+        if doc.is_selected(s.id) {
+            back.push(s.clone())
+        } else {
+            rest.push(s.clone())
+        }
+    }
+    if back.len() == 0u64 || rest.len() == 0u64 { return false }
+    doc.push_undo()
+    for item in rest {
+        back.push(item.clone())
+    }
+    doc.shapes = move back
+    true
 }
 
 pub fn Document.bring_forward(mut doc: Document) -> bool {
@@ -825,4 +954,27 @@ test "all four corner handles and line endpoints resize cleanly" {
     assert doc.resize_selected_handle_to(ResizeHandle.LineStart, 0, 4, true)
     let lb = shape_bounds(doc.shapes[1])
     assert lb.x == 0 && lb.y == 2 && lb.w == 13 && lb.h == 3
+}
+
+test "area marquee selection group move delete and z-order extremes" {
+    let doc = Document.new()
+    let a = doc.add_shape(ShapeKind.Rect { x: 2, y: 2, w: 6, h: 3, label: "A", charset: Charset.Rounded })
+    let b = doc.add_shape(ShapeKind.Rect { x: 10, y: 2, w: 6, h: 3, label: "B", charset: Charset.Rounded })
+    let c = doc.add_shape(ShapeKind.Rect { x: 30, y: 10, w: 6, h: 3, label: "C", charset: Charset.Rounded })
+    let count = doc.select_in_bounds(Bounds { x: 1, y: 1, w: 18, h: 6 })
+    assert count == 2u64
+    assert doc.is_selected(a) && doc.is_selected(b) && !doc.is_selected(c)
+    assert doc.move_selected(3, 2, true)
+    assert shape_bounds(doc.shapes[0]).x == 5
+    assert shape_bounds(doc.shapes[1]).x == 13
+    assert shape_bounds(doc.shapes[2]).x == 30
+    // Send C to back and bring A+B? First select only C
+    doc.select_only(c)
+    assert doc.send_to_back()
+    assert doc.shapes[0].id == c
+    assert doc.bring_to_front()
+    assert doc.shapes[2].id == c
+    let _ = doc.select_in_bounds(Bounds { x: 4, y: 3, w: 16, h: 6 })
+    assert doc.delete_selected()
+    assert doc.shapes.len() == 1u64 && doc.shapes[0].id == c
 }
