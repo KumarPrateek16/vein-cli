@@ -56,7 +56,7 @@ vein
 - **Drawing Profiles + Custom Profiles (`p`)** — Built-in **Architecture**, **ASCII**, **Flowchart**, and **Sketch** profiles, plus **custom profiles** saved from your current canvas settings (`c` inside Profiles, `d` to delete). Active profile persists inside `.vein.json`.
 - **Settings & Remappable Keybinds (`,`)** — Toggle `Confirm on quit`, `Show welcome menu`, and `Grid on by default`, reset defaults, or rebind any key with conflict checking. Saved atomically to `~/.config/vein/config.json`.
 - **Robust, Persistent Files** — Built-in **folder browser** (`Ctrl+O` or `vein <dir>`), unsaved-change indicators (`●`), **unsaved-changes confirmation** on both quit (`q`) and open, and **atomic saves** (`std.sys.Fs.write_atomic`).
-- **Shapes, Marquee Selection & Smart Junctions** — Select, Box, Diamond, Text, Line, Arrow (orthogonal or straight), and Freehand **Braille pencil** (2×4 sub-cell resolution with ASCII fallback). Overlapping borders merge automatically (`├`, `┤`, `┬`, `┴`, `┼`). Click-and-drag empty canvas in `Select` to marquee-select multiple elements and move, delete, duplicate, or recolor them together.
+- **Shapes, Marquee Selection & Smart Junctions** — Select, Box, Diamond, Text, Line, Arrow (orthogonal or straight), Freehand **Braille pencil** (2×4 sub-cell resolution with ASCII fallback), and **Eraser** (click/drag to erase with single-step undo). Overlapping borders merge automatically (`├`, `┤`, `┬`, `┴`, `┼`). Click-and-drag empty canvas in `Select` to marquee-select multiple elements and move, delete, duplicate, or recolor them together.
 - **Corner & Endpoint Resizing** — Grab any of the 4 crimson `◆` corner handles (or either line endpoint) in any non-Pencil tool, or resize with `+`/`-` and `Alt+Arrows`.
 - **Export Menu (`x`) & Clipboard** — Minimalist modal for **Unicode**, **ASCII**, **SVG**, **WebP** (2× HiDPI via `rsvg-convert` + `magick` or `ffmpeg`), and one-key OSC 52 clipboard copy.
 - **Single Native Binary** — Compiles to a ~1.3 MB binary with zero runtime dependencies.
@@ -90,8 +90,8 @@ vein export examples/architecture.vein.json --format webp -o architecture.webp
 
 | Key / Input | Action |
 |---|---|
-| `1`–`7` | Switch tool: Select, Box, Diamond, Text, Line, Arrow, Pencil |
-| `Mouse drag` | Draw shape/stroke, marquee-select area (`Select` tool), move selection, or resize `◆` corner |
+| `1`–`8` | Switch tool: Select, Box, Diamond, Text, Line, Arrow, Pencil, Eraser |
+| `Mouse drag` | Draw shape/stroke, erase (`Eraser`), marquee-select area (`Select`), move selection, or resize `◆` corner |
 | `Wheel` / `Right-drag` | Pan canvas |
 | `0` | Center view on diagram (or reset pan to origin) |
 | `h j k l` / `Arrows` | Move cursor (`Shift+Arrows` or `H J K L` nudges selection) |
