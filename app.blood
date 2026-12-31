@@ -4,6 +4,8 @@ namespace vein
 @derive(std.Eq, std.Show, Copy)
 pub enum AppMsg {
     PickTool { tool: Tool },
+    PickProfile { profile: Profile },
+    CycleProfile,
     CycleColor,
     CycleCharset,
     ToggleGrid,
@@ -44,6 +46,7 @@ pub enum DragKind {
 
 pub struct AppState {
     pub doc: Document,
+    pub profile: Profile = Profile.Architecture,
     pub tool: Tool = Tool.Box,
     pub mode: InputMode = InputMode.Normal,
     pub cursor_x: i64 = 10,
@@ -177,6 +180,19 @@ pub fn apply_msg(mut state: AppState, msg: AppMsg) {
             state.tool = tool
             state.kb_anchor = .None
             state.status = "Tool: ${tool_name(tool)}"
+        },
+        AppMsg.PickProfile { profile } => {
+            state.profile = profile
+            state.tool = state.doc.apply_profile(profile)
+            state.kb_anchor = .None
+            state.status = "Profile: ${profile_name(profile)}"
+        },
+        AppMsg.CycleProfile => {
+            let next = cycle_profile(state.profile)
+            state.profile = next
+            state.tool = state.doc.apply_profile(next)
+            state.kb_anchor = .None
+            state.status = "Profile: ${profile_name(next)}"
         },
         AppMsg.CycleColor => {
             let c = state.doc.cycle_selected_color()
@@ -379,6 +395,7 @@ priv fn handle_normal_key(mut state: AppState, code: u32, mods: u8) {
         0x35u32 => apply_msg(mut state, AppMsg.PickTool { tool: Tool.Line }),
         0x36u32 => apply_msg(mut state, AppMsg.PickTool { tool: Tool.Arrow }),
         0x37u32 => apply_msg(mut state, AppMsg.PickTool { tool: Tool.Pencil }),
+        0x70u32 => apply_msg(mut state, AppMsg.CycleProfile), // p
         0x63u32 => apply_msg(mut state, AppMsg.CycleColor), // c
         0x74u32 => apply_msg(mut state, AppMsg.CycleCharset), // t
         0x67u32 => apply_msg(mut state, AppMsg.ToggleGrid), // g
@@ -654,6 +671,10 @@ pub fn draw_app(state: AppState, mut v: tui.View<AppMsg>) {
             v.text(" ", tui.TextOptions {})
             draw_toolbar_btn(mut v, state, "7:Pen", Tool.Pencil)
             v.spacer(tui.Sizing.Fill, tui.Sizing.fixed(1u16))
+            v.button("btn-profile", "p:${profile_short(state.profile)}", AppMsg.CycleProfile, tui.ButtonOptions {
+                foreground: th.accent.foreground, background: th.raised, bold: true, padding: tui.Insets.x(0),
+            })
+            v.text(" ", tui.TextOptions {})
             v.button("btn-color", "c:${color_name(state.doc.color)}", AppMsg.CycleColor, tui.ButtonOptions {
                 foreground: th.text.foreground, background: th.raised, padding: tui.Insets.x(0),
             })

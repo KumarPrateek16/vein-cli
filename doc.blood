@@ -27,6 +27,74 @@ pub enum Charset {
 }
 
 @derive(std.Eq, std.Show, Copy)
+pub enum Profile {
+    Architecture,
+    Ascii,
+    Flowchart,
+    Sketch,
+}
+
+pub fn profile_name(p: Profile) -> str {
+    match p {
+        Profile.Architecture => "Architecture",
+        Profile.Ascii => "ASCII",
+        Profile.Flowchart => "Flowchart",
+        Profile.Sketch => "Sketch",
+    }
+}
+
+pub fn profile_short(p: Profile) -> str {
+    match p {
+        Profile.Architecture => "Arch",
+        Profile.Ascii => "Ascii",
+        Profile.Flowchart => "Flow",
+        Profile.Sketch => "Sketch",
+    }
+}
+
+pub fn cycle_profile(p: Profile) -> Profile {
+    match p {
+        Profile.Architecture => Profile.Ascii,
+        Profile.Ascii => Profile.Flowchart,
+        Profile.Flowchart => Profile.Sketch,
+        Profile.Sketch => Profile.Architecture,
+    }
+}
+
+pub fn Document.apply_profile(mut doc: Document, p: Profile) -> Tool {
+    match p {
+        Profile.Architecture => {
+            doc.charset = Charset.Rounded
+            doc.orthogonal = true
+            doc.grid_on = true
+            doc.color = 1u8 // blue
+            Tool.Box
+        },
+        Profile.Ascii => {
+            doc.charset = Charset.Ascii
+            doc.orthogonal = true
+            doc.grid_on = true
+            doc.color = 0u8 // white
+            Tool.Box
+        },
+        Profile.Flowchart => {
+            doc.charset = Charset.Unicode
+            doc.orthogonal = true
+            doc.grid_on = true
+            doc.color = 3u8 // yellow
+            Tool.Diamond
+        },
+        Profile.Sketch => {
+            doc.charset = Charset.Rounded
+            doc.orthogonal = false
+            doc.grid_on = false
+            doc.color = 5u8 // magenta
+            Tool.Pencil
+        },
+    }
+}
+
+@derive(std.Eq, std.Show, Copy)
 pub struct Dot {
     pub x: i64,
     pub y: i64,
@@ -590,6 +658,17 @@ test "delete duplicate and z order" {
     assert doc.shapes.len() == 2u64
     assert doc.undo()
     assert doc.shapes.len() == 3u64
+}
+
+test "profile switching updates document defaults" {
+    let doc = Document.new()
+    assert doc.apply_profile(Profile.Ascii) == Tool.Box
+    assert doc.charset == Charset.Ascii && doc.grid_on && doc.color == 0u8
+    assert doc.apply_profile(Profile.Sketch) == Tool.Pencil
+    assert doc.charset == Charset.Rounded && !doc.orthogonal && !doc.grid_on && doc.color == 5u8
+    assert doc.apply_profile(Profile.Flowchart) == Tool.Diamond
+    assert doc.charset == Charset.Unicode && doc.orthogonal && doc.grid_on
+    assert cycle_profile(Profile.Sketch) == Profile.Architecture
 }
 
 test "floor div and negative stroke bounds" {
