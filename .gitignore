@@ -1,0 +1,17 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/vein
+AGENTS.md
+.env
+.env.*
+*.pem
+*.key
+*.credentials
+credentials.*
+secrets.*
