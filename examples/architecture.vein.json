@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "grid_on": true,
+  "charset": "rounded",
+  "orthogonal": true,
+  "shapes": [
+    { "id": 1, "kind": "rect", "color": 1, "x": 0, "y": 1, "w": 12, "h": 3, "x2": 0, "y2": 0, "text": "Client", "charset": "rounded", "arrow": false, "orthogonal": true, "points": [] },
+    { "id": 2, "kind": "line", "color": 6, "x": 11, "y": 2, "w": 0, "h": 0, "x2": 18, "y2": 2, "text": "", "charset": "unicode", "arrow": true, "orthogonal": true, "points": [] },
+    { "id": 3, "kind": "rect", "color": 2, "x": 19, "y": 1, "w": 14, "h": 3, "x2": 0, "y2": 0, "text": "API Server", "charset": "rounded", "arrow": false, "orthogonal": true, "points": [] },
+    { "id": 4, "kind": "line", "color": 3, "x": 32, "y": 2, "w": 0, "h": 0, "x2": 39, "y2": 2, "text": "", "charset": "unicode", "arrow": true, "orthogonal": true, "points": [] },
+    { "id": 5, "kind": "diamond", "color": 3, "x": 40, "y": 0, "w": 15, "h": 5, "x2": 0, "y2": 0, "text": "Cached?", "charset": "unicode", "arrow": false, "orthogonal": true, "points": [] },
+    { "id": 6, "kind": "line", "color": 4, "x": 47, "y": 5, "w": 0, "h": 0, "x2": 47, "y2": 7, "text": "", "charset": "unicode", "arrow": true, "orthogonal": true, "points": [] },
+    { "id": 7, "kind": "rect", "color": 5, "x": 41, "y": 8, "w": 13, "h": 3, "x2": 0, "y2": 0, "text": "Postgres", "charset": "rounded", "arrow": false, "orthogonal": true, "points": [] },
+    { "id": 8, "kind": "text", "color": 0, "x": 49, "y": 6, "w": 0, "h": 0, "x2": 0, "y2": 0, "text": "miss", "charset": "unicode", "arrow": false, "orthogonal": true, "points": [] }
+  ]
+}
