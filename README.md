@@ -139,4 +139,4 @@ All menus support **`↑` `↓` `←` `→`** and **`h` `j` `k` `l`**.
 
 ## Notes
 
-Blood is currently in early pre-alpha development (`v0.0.28`), so future Blood toolchain updates may require minor syntax/API updates (`blood rewrite`).
+Blood is currently in early pre-alpha development (`v0.0.30`), so future Blood toolchain updates may require minor syntax/API updates (`blood rewrite`).
